@@ -645,6 +645,17 @@ async function doAdminList(body) {
 
   const students = await sbGet("students?select=*&order=id.desc&limit=500");
   const runs = await sbGet("design_runs?select=student_id,charged&limit=5000");
+  // סשנים פעילים לכל משתמש (מחובר / מנותק) + מתי נראה לאחרונה
+  const sess = await sbGet("sessions?select=student_id,expires_at,last_seen_at&limit=5000").catch(function () { return []; });
+  const nowMs = Date.now();
+  const bySess = {};
+  for (const x of sess) {
+    if (new Date(x.expires_at).getTime() < nowMs) continue;
+    const k = String(x.student_id);
+    if (!bySess[k]) bySess[k] = { n: 0, seen: null };
+    bySess[k].n += 1;
+    if (x.last_seen_at && (!bySess[k].seen || x.last_seen_at > bySess[k].seen)) bySess[k].seen = x.last_seen_at;
+  }
 
   const byStudent = {};
   for (const r of runs) {
@@ -664,6 +675,9 @@ async function doAdminList(body) {
       runs: stats.total,
       paidRuns: stats.charged,
       createdAt: st.created_at || st.inserted_at || null,
+      sessions: (bySess[String(st.id)] || { n: 0 }).n,
+      lastSeen: (bySess[String(st.id)] || { seen: null }).seen,
+      lastLogout: st.last_logout_at || null,
       owner: isOwnerEmail(st.email)
     };
   });
@@ -1045,6 +1059,11 @@ export default async function handler(req, res) {
 
     if (action === "logout") {
       if (body.token) {
+        // רישום זמן ההתנתקות (לדף הניהול) — לא חייב להצליח
+        const who = await studentByToken(body.token).catch(function () { return null; });
+        if (who) {
+          await sbPatch("students?id=eq." + enc(who.studentId), { last_logout_at: new Date().toISOString() }).catch(function () {});
+        }
         await sbDelete("sessions?token_hash=eq." + enc(hash(body.token))).catch(function () {});
       }
       return res.status(200).json({ loggedIn: false });
