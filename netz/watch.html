@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>מיקום חי — התראת נת"צ</title>
+<meta name="robots" content="noindex">
+<style>
+  html,body{margin:0;height:100%;background:#111;color:#fff;font-family:system-ui,-apple-system,sans-serif}
+  #top{position:fixed;top:0;left:0;right:0;z-index:2;background:#D32F2F;padding:10px 14px;text-align:center}
+  #top b{color:#FFC928;font-size:18px}
+  #st{font-size:15px;margin-top:4px}
+  #map{position:fixed;top:72px;bottom:64px;left:0;right:0;width:100%;height:calc(100% - 136px);border:0}
+  #bot{position:fixed;bottom:0;left:0;right:0;padding:10px;text-align:center;background:#111}
+  #bot a{display:inline-block;background:#FFC928;color:#111;font-weight:700;text-decoration:none;padding:10px 18px;border-radius:10px}
+</style>
+</head>
+<body>
+<div id="top"><b>התראת נת"צ — מיקום חי</b><div id="st">טוען מיקום…</div></div>
+<iframe id="map" title="מפה" loading="lazy" referrerpolicy="no-referrer"></iframe>
+<div id="bot"><a id="gm" href="#" target="_blank" rel="noopener" style="display:none">פתח ב-Google Maps</a></div>
+<script>
+(function(){
+  var REST="https://etzuljxmyfrwndeulvqq.supabase.co/rest/v1",KEY="sb_publishable_mx5gpAT2wPfYydwemvGovQ_dhrsLBi0";
+  var id=new URLSearchParams(location.search).get("id")||new URLSearchParams(location.search).get("watch");
+  var st=document.getElementById("st"),map=document.getElementById("map"),gm=document.getElementById("gm"),last="";
+  if(!id||!/^[0-9a-f]{8,64}$/.test(id)){st.textContent="הקישור לא תקין";return;}
+  function poll(){
+    fetch(REST+"/rpc/live_get",{method:"POST",headers:{apikey:KEY,"Content-Type":"application/json"},body:JSON.stringify({p_id:id})})
+    .then(function(r){if(!r.ok)throw 0;return r.json();})
+    .then(function(a){
+      var r=a&&a[0];
+      if(!r){st.textContent="השיתוף הסתיים או שהקישור לא תקין";return;}
+      var ago=Math.max(0,Math.round((Date.now()-new Date(r.updated_at).getTime())/1000));
+      st.textContent=(r.dest?"בדרך ל"+r.dest+" · ":"")+(r.eta?(/^\d/.test(r.eta)?"מגיע ב-"+r.eta:r.eta)+" · ":"")+"עודכן לפני "+(ago<60?ago+" שנ'":Math.round(ago/60)+" דק'");
+      if(r.lat!=null&&r.lon!=null){
+        var q=(+r.lat).toFixed(5)+","+(+r.lon).toFixed(5);
+        if(q!==last){last=q;map.src="https://maps.google.com/maps?q="+q+"&z=16&output=embed";gm.href="https://www.google.com/maps/search/?api=1&query="+q;gm.style.display="inline-block";}
+      }
+    })
+    .catch(function(){st.textContent="אין חיבור לשרת";});
+  }
+  poll();setInterval(poll,10000);
+})();
+</script>
+</body>
+</html>
