@@ -205,6 +205,8 @@ async function studentByToken(token) {
 /* ---------- הפעולות ---------- */
 
 async function doSend(email, brand) {
+  // חשבון הבדיקה של Google Play: לא שולחים מייל, הקוד הקבוע נמסר לבודק ב-Play Console
+  if (isReviewEmail(email)) return { status: 200, body: { sent: true, ttlMinutes: CODE_TTL_MIN } };
   const since = new Date(Date.now() - 3600 * 1000).toISOString();
   const recent = await sbGet(
     "login_codes?email=eq." + enc(email) + "&created_at=gte." + enc(since) + "&select=id"
@@ -305,8 +307,15 @@ function isOwnerEmail(email) {
    (buslaneData) לא יוצאים מהשרת למי שאין לו מנוי בתוקף. */
 const BUSLANE_TRIAL_DAYS = 30;
 
+function isReviewEmail(email) {
+  const r = String(process.env.REVIEW_LOGIN_EMAIL || "").trim().toLowerCase();
+  return !!r && !!process.env.REVIEW_LOGIN_CODE && String(email || "").trim().toLowerCase() === r;
+}
+
 async function buslaneState(s) {
   if (isOwnerEmail(s.email)) return { active: true, owner: true, until: null };
+  // חשבון הבדיקה של Google Play: תמיד פעיל, כדי שהבודק יראה את כל האפליקציה
+  if (isReviewEmail(s.email)) return { active: true, owner: false, until: new Date(Date.now() + 365 * 86400000).toISOString(), trial: false };
   const rows = await sbGet("students?id=eq." + enc(s.studentId) + "&select=buslane_until&limit=1");
   let until = rows[0] && rows[0].buslane_until;
   let trial = false;
