@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>ניהול מנוי נת"צ</title>
+<style>body{margin:0;padding:12px 8px 40px;background:#0b0b0b;font-family:system-ui,sans-serif}</style>
+</head>
+<body>
+<div id="bad" dir="rtl" style="max-width:720px;margin:0 auto;padding:16px;background:#141414;color:#fff;border-radius:14px;font-family:system-ui,sans-serif;line-height:1.5">
+<h2 style="margin:0 0 12px;text-align:center">ניהול מנוי נת"צ</h2>
+<div id="bad-login" style="display:none;text-align:center">
+<input id="bad-e" type="email" dir="ltr" placeholder="מייל הבעלים" style="width:100%;padding:12px;border-radius:9px;border:1px solid #444;background:#111;color:#fff;box-sizing:border-box">
+<input id="bad-c" dir="ltr" maxlength="6" placeholder="קוד" style="display:none;width:100%;padding:12px;margin-top:8px;border-radius:9px;border:1px solid #444;background:#111;color:#fff;box-sizing:border-box">
+<button id="bad-b" style="width:100%;padding:12px;margin-top:8px;border:0;border-radius:9px;background:#1db954;color:#fff;font-weight:700;font-size:16px">שלח קוד</button>
+</div>
+<div id="bad-msg" style="text-align:center;color:#aaa;margin:8px 0"></div>
+<div id="bad-stats" style="display:flex;gap:8px;margin-bottom:12px"></div>
+<div id="bad-list"></div>
+<script>
+(function(){
+var A="/api/auth",K="epai_token",$=function(i){return document.getElementById(i)},em="",step=0;
+function call(b){return fetch(A,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(b)}).then(function(r){return r.json().then(function(j){return {s:r.status,j:j}})})}
+function tk(){try{return localStorage.getItem(K)||""}catch(e){return ""}}
+function msg(t){$("bad-msg").textContent=t||""}
+function box(label,val){var d=document.createElement("div");d.style.cssText="flex:1;background:#1c1c1c;border-radius:10px;padding:10px;text-align:center";var b=document.createElement("b");b.style.cssText="display:block;font-size:22px;color:#1db954";b.textContent=val;var s=document.createElement("span");s.style.cssText="font-size:12px;color:#aaa";s.textContent=label;d.appendChild(b);d.appendChild(s);return d}
+function load(){var t=tk();if(!t){$("bad-login").style.display="";return}
+msg("טוען…");call({action:"adminList",token:t}).then(function(r){
+if(r.s===401){try{localStorage.removeItem(K)}catch(e){}$("bad-login").style.display="";msg("צריך להתחבר.");return}
+if(r.s===403){msg("החשבון הזה אינו בעלים.");return}
+if(r.s!==200){msg("שגיאה בטעינה.");return}
+$("bad-login").style.display="none";msg("");
+var now=Date.now(),rows=(r.j.students||[]).filter(function(s){return s.buslaneUntil&&!s.owner});
+rows.sort(function(a,b){return new Date(b.buslaneUntil)-new Date(a.buslaneUntil)});
+var act=rows.filter(function(s){return new Date(s.buslaneUntil).getTime()>now}).length;
+var off=rows.filter(function(s){return s.sessions===0}).length;
+function fdt(v){if(!v)return "";var d=new Date(v);return isNaN(d)?"":d.toLocaleString("he-IL",{timeZone:"Asia/Jerusalem",day:"2-digit",month:"2-digit",year:"2-digit",hour:"2-digit",minute:"2-digit"})}
+var st=$("bad-stats");st.innerHTML="";st.appendChild(box("נרשמו לנת\"צ",rows.length));st.appendChild(box("פעילים",act));st.appendChild(box("פג תוקף",rows.length-act));st.appendChild(box("מנותקים",off));
+var L=$("bad-list");L.innerHTML="";
+if(!rows.length){L.textContent="עדיין אין נרשמים לנת\"צ (חוץ מהבעלים).";return}
+rows.forEach(function(s){var u=new Date(s.buslaneUntil),days=Math.ceil((u.getTime()-now)/864e5),d=document.createElement("div");d.style.cssText="background:#1c1c1c;border-radius:10px;padding:10px;margin-bottom:6px";
+var m=document.createElement("div");m.dir="ltr";m.style.cssText="text-align:right;font-weight:700;word-break:break-all";m.textContent=s.email;
+var i=document.createElement("div");i.style.cssText="font-size:13px;color:#aaa;margin-top:4px";
+i.textContent=(days>0?"פעיל — נשארו "+days+" ימים":"פג תוקף")+" · עד "+u.toLocaleDateString("he-IL");
+var g=document.createElement("div");g.style.cssText="font-size:13px;margin-top:2px;color:"+(s.sessions?"#1db954":"#ff9f1a");
+g.textContent=s.sessions?("מחובר"+(s.sessions>1?" ב-"+s.sessions+" מכשירים":"")+(s.lastSeen?" · נראה לאחרונה "+fdt(s.lastSeen):"")):("מנותק"+(s.lastLogout?" · התנתק ב-"+fdt(s.lastLogout):""));
+d.appendChild(m);d.appendChild(i);if(typeof s.sessions==="number")d.appendChild(g);L.appendChild(d)})
+}).catch(function(){msg("אין חיבור לשרת.")})}
+$("bad-b").onclick=function(){
+if(step===0){em=$("bad-e").value.trim().toLowerCase();if(em.indexOf("@")<1){msg("מייל לא תקין.");return}
+call({action:"send",email:em}).then(function(r){if(r.s!==200){msg((r.j&&r.j.error)||"שליחה נכשלה.");return}step=1;$("bad-c").style.display="";$("bad-b").textContent="כניסה";msg("הקוד נשלח.")})}
+else{call({action:"verify",email:em,code:$("bad-c").value.trim()}).then(function(r){if(r.s!==200||!r.j||!r.j.token){msg((r.j&&r.j.error)||"קוד שגוי.");return}try{localStorage.setItem(K,r.j.token)}catch(e){}load()})}}
+load();
+})();
+</script>
+</div>
+<div id="bap" dir="rtl" style="max-width:720px;margin:16px auto 0;padding:16px;background:#141414;color:#fff;border-radius:14px;font-family:system-ui,sans-serif;line-height:1.5">
+<h2 style="margin:0 0 12px;text-align:center;color:#fff">אישור נת"צ מסימוני נהגים</h2>
+<div id="bap-login" style="text-align:center">
+<input id="bap-pw" dir="ltr" placeholder="סיסמת אישור" style="width:100%;padding:12px;border-radius:9px;border:1px solid #444;background:#111;color:#fff;box-sizing:border-box">
+<button id="bap-go" style="width:100%;padding:12px;margin-top:8px;border:0;border-radius:9px;background:#1db954;color:#fff;font-weight:700;font-size:16px">טען סימונים ודיווחים</button>
+</div>
+<div id="bap-msg" style="text-align:center;color:#aaa;margin:8px 0"></div>
+<div id="bap-legend" style="display:none;font-size:13px;color:#ccc;text-align:center;margin-bottom:6px">
+<span style="color:#ff9f1a">━ ממתין לאישור</span> · <span style="color:#1db954">━ מאושר</span> · <span style="color:#4da3ff">● דיווח נת"צ חסר</span> · <span style="color:#ff4d4d">● דיווח התראה שגויה</span> · <span style="color:#b266ff">● 📷 מצלמת נת"צ</span> · <span style="color:#9a9aa0">● תשובת נהג כן/לא</span>
+</div>
+<div id="bap-map" style="display:none;height:340px;border-radius:12px;overflow:hidden;margin-bottom:12px"></div>
+<div id="bap-lines"></div>
+<div id="bap-issues"></div>
+<script>
+(function(){
+var SB="https://etzuljxmyfrwndeulvqq.supabase.co/rest/v1/rpc/",PK="sb_publishable_mx5gpAT2wPfYydwemvGovQ_dhrsLBi0",PWK="bla_admin_pw";
+var TOKEN="pk.eyJ1IjoiZWxyb25wcmludCIsImEiOiJjbXc0dmZ3a3cwMDNpMnhxeHYydnY3YzZrIn0.rRujX6MCOv-8hXZw7wNK5A",V="3.4.0";
+var $=function(i){return document.getElementById(i)},pw="",data=null,map=null,mapReady=false;
+function msg(t){$("bap-msg").textContent=t||""}
+function rpc(fn,body){return fetch(SB+fn,{method:"POST",headers:{apikey:PK,"Content-Type":"application/json"},body:JSON.stringify(body)}).then(function(r){return r.text().then(function(t){var j=null;try{j=t?JSON.parse(t):null}catch(e){}return {s:r.status,j:j}})})}
+function getPw(){try{return localStorage.getItem(PWK)||""}catch(e){return ""}}
+function setPw(v){try{if(v)localStorage.setItem(PWK,v);else localStorage.removeItem(PWK)}catch(e){}}
+function lenM(p){var m=0,K=Math.PI/180;for(var i=1;i<p.length;i++){var dy=(p[i][0]-p[i-1][0])*111320,dx=(p[i][1]-p[i-1][1])*111320*Math.cos(p[i][0]*K);m+=Math.hypot(dx,dy)}return Math.round(m)}
+function fmt(s){if(!s)return "";var d=new Date(s);return isNaN(d)?"":d.toLocaleString("he-IL",{timeZone:"Asia/Jerusalem",day:"2-digit",month:"2-digit",hour:"2-digit",minute:"2-digit"})}
+function okPts(p){return Array.isArray(p)&&p.length>=2&&p.every(function(q){return Array.isArray(q)&&typeof q[0]==="number"&&typeof q[1]==="number"})}
+function kk(k){return k==="missing"?"miss":k==="camera"?"cam":(k==="confirm_yes"||k==="confirm_no")?"ans":"false"}
+function kTxt(i){var k=i.kind;if(k==="missing")return "יש כאן נת\"צ שחסר במפה";if(k==="camera")return "📷 מצלמת נת\"צ";if(k==="confirm_yes")return "✅ נהג אישר: כן"+(i.lane_id?" (על דיווח "+i.lane_id+")":"");if(k==="confirm_no")return "❌ נהג ענה: לא"+(i.lane_id?" (על דיווח "+i.lane_id+")":"");return "התראה שגויה, אין כאן נת\"צ"}
+function geo(){var f=[];(data.lines||[]).forEach(function(l){if(!okPts(l.pts))return;f.push({type:"Feature",properties:{k:l.approved?"ok":"wait"},geometry:{type:"LineString",coordinates:l.pts.map(function(q){return [q[1],q[0]]})}})});
+(data.issues||[]).forEach(function(i){if(typeof i.lat!=="number"||typeof i.lon!=="number")return;f.push({type:"Feature",properties:{k:kk(i.kind)},geometry:{type:"Point",coordinates:[i.lon,i.lat]}})});return {type:"FeatureCollection",features:f}}
+function loadMap(cb){if(window.mapboxgl){cb();return}var l=document.createElement("link");l.rel="stylesheet";l.href="https://api.mapbox.com/mapbox-gl-js/v"+V+"/mapbox-gl.css";document.head.appendChild(l);var s=document.createElement("script");s.src="https://api.mapbox.com/mapbox-gl-js/v"+V+"/mapbox-gl.js";s.onload=cb;document.head.appendChild(s)}
+function drawMap(){$("bap-map").style.display="block";$("bap-legend").style.display="";
+if(map){if(mapReady)map.getSource("d").setData(geo());return}
+loadMap(function(){try{mapboxgl.accessToken=TOKEN;try{mapboxgl.setRTLTextPlugin("https://api.mapbox.com/mapbox-gl-js/plugins/mapbox-gl-rtl-text/v0.3.0/mapbox-gl-rtl-text.js",null,true)}catch(e){}
+map=new mapboxgl.Map({container:"bap-map",style:"mapbox://styles/mapbox/dark-v11",center:[34.85,32.1],zoom:8,language:"he"});
+map.on("load",function(){map.addSource("d",{type:"geojson",data:geo()});
+map.addLayer({id:"l",type:"line",source:"d",filter:["==","$type","LineString"],paint:{"line-width":5,"line-color":["match",["get","k"],"ok","#1db954","#ff9f1a"]}});
+map.addLayer({id:"p",type:"circle",source:"d",filter:["==","$type","Point"],paint:{"circle-radius":7,"circle-stroke-color":"#fff","circle-stroke-width":2,"circle-color":["match",["get","k"],"miss","#4da3ff","cam","#b266ff","ans","#9a9aa0","#ff4d4d"]}});mapReady=true})}catch(e){msg("המפה לא נטענה.")}})}
+function zoomTo(pts){if(!map||!mapReady)return;var a=90,b=180,c=-90,d=-180;pts.forEach(function(q){a=Math.min(a,q[0]);c=Math.max(c,q[0]);b=Math.min(b,q[1]);d=Math.max(d,q[1])});
+if(a===c&&b===d){map.flyTo({center:[b,a],zoom:16})}else{map.fitBounds([[b,a],[d,c]],{padding:40,maxZoom:17})}$("bap-map").scrollIntoView({behavior:"smooth",block:"center"})}
+function btn(t,bg,fn){var b=document.createElement("button");b.textContent=t;b.style.cssText="padding:8px 12px;margin:6px 0 0 6px;border:0;border-radius:8px;color:#fff;font-weight:700;background:"+bg;b.onclick=fn;return b}
+function card(){var d=document.createElement("div");d.style.cssText="background:#1c1c1c;border-radius:10px;padding:10px;margin-bottom:6px";return d}
+function title(t){var h=document.createElement("h3");h.style.cssText="margin:14px 0 8px;font-size:17px;color:#fff";h.textContent=t;return h}
+function render(){var L=$("bap-lines"),I=$("bap-issues");L.innerHTML="";I.innerHTML="";
+var lines=(data.lines||[]).filter(function(l){return okPts(l.pts)}),wait=lines.filter(function(l){return !l.approved}),ok=lines.filter(function(l){return l.approved});
+L.appendChild(title("סימוני נהגים — ממתינים לאישור ("+wait.length+")"));
+if(!wait.length){var e=document.createElement("div");e.style.color="#aaa";e.textContent="אין סימונים שממתינים.";L.appendChild(e)}
+wait.concat(ok).forEach(function(l,ix){if(ix===wait.length)L.appendChild(title("מאושרים — פעילים אצל כולם ("+ok.length+")"));
+var c=card(),t=document.createElement("div");t.style.fontWeight="700";t.textContent="סימון #"+l.id+" · "+lenM(l.pts)+" מטר · "+l.pts.length+" נקודות";
+var s=document.createElement("div");s.style.cssText="font-size:13px;color:#aaa";s.textContent=(fmt(l.created_at)?fmt(l.created_at)+" · ":"")+"מכשיר "+String(l.device||"").slice(0,8);
+c.appendChild(t);c.appendChild(s);c.appendChild(btn("הצג במפה","#2c3e50",function(){zoomTo(l.pts)}));
+c.appendChild(l.approved?btn("בטל אישור","#c0392b",function(){setOk(l.id,false)}):btn("אשר לכולם","#1db954",function(){if(confirm("לאשר את סימון #"+l.id+"? הוא יופעל אצל כל המשתמשים."))setOk(l.id,true)}));c.appendChild(btn("מחק","#7f1d1d",function(){if(confirm("למחוק לתמיד את סימון #"+l.id+"?"))del("line",l.id)}));L.appendChild(c)});
+var iss=data.issues||[];I.appendChild(title("דיווחי \"בעיה במפה\" ("+iss.length+")"));
+iss.forEach(function(i){var c=card(),t=document.createElement("div");t.style.fontWeight="700";t.textContent="#"+i.id+" · "+kTxt(i);
+var s=document.createElement("div");s.style.cssText="font-size:13px;color:#aaa";s.textContent=fmt(i.created_at)+" · "+i.lat+", "+i.lon;
+c.appendChild(t);c.appendChild(s);c.appendChild(btn("הצג במפה","#2c3e50",function(){zoomTo([[i.lat,i.lon]])}));c.appendChild(btn("מחק","#7f1d1d",function(){if(confirm("למחוק לתמיד את דיווח #"+i.id+"?"))del("issue",i.id)}));I.appendChild(c)})}
+function load(){msg("טוען…");rpc("admin_lane_data",{p_secret:pw}).then(function(r){if(r.s!==200||!r.j){setPw("");$("bap-login").style.display="";msg(r.s===400||r.s===404?"סיסמה שגויה, או שעדיין לא הורץ קוד ה-SQL.":"שגיאה בטעינה ("+r.s+").");return}
+setPw(pw);$("bap-login").style.display="none";msg("");data=r.j;render();drawMap()}).catch(function(){msg("אין חיבור לשרת.")})}
+function setOk(id,v){msg("שומר…");rpc("admin_set_approved",{p_secret:pw,p_id:id,p_ok:v}).then(function(r){if(r.s!==200&&r.s!==204){msg("השמירה נכשלה ("+r.s+").");return}msg(v?"אושר. הנת\"צ יופיע אצל כולם בפתיחה הבאה של האפליקציה.":"האישור בוטל.");
+data.lines.forEach(function(l){if(l.id===id)l.approved=v});render();drawMap()}).catch(function(){msg("אין חיבור לשרת.")})}
+function del(kind,id){msg("מוחק…");rpc(kind==="line"?"admin_delete_line":"admin_delete_issue",{p_secret:pw,p_id:id}).then(function(r){if(r.s!==200&&r.s!==204){msg("המחיקה נכשלה ("+r.s+"). ייתכן שעוד לא הורץ קוד ה-SQL החדש.");return}msg("נמחק.");if(kind==="line")data.lines=data.lines.filter(function(l){return l.id!==id});else data.issues=data.issues.filter(function(i){return i.id!==id});render();drawMap()}).catch(function(){msg("אין חיבור לשרת.")})}
+$("bap-go").onclick=function(){pw=$("bap-pw").value.trim();if(!pw){msg("כתוב סיסמה.");return}load()};
+pw=getPw();if(pw)load();
+})();
+</script>
+</div>
+</body>
+</html>

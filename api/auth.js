@@ -143,12 +143,16 @@ const enc = encodeURIComponent;
 
 /* ---------- שליחת המייל ---------- */
 
-async function sendCodeEmail(email, code) {
+async function sendCodeEmail(email, code, brand) {
+  // brand === "netz": מייל בשם "התראת נת\"צ" (אפליקציית הנת"צ). כל השאר: אלרון פרינט כמו היום.
+  const netz = brand === "netz";
+  const NAME = netz ? 'התראת נת"צ' : "אלרון פרינט";
+  const SUB  = netz ? 'התראה בכניסה לנתיב תחבורה ציבורית' : "כלי ה-AI של אלרון פרינט";
   const html =
     '<div dir="rtl" style="font-family:Arial,Helvetica,sans-serif;background:#f6f7f9;padding:32px">' +
       '<div style="max-width:480px;margin:0 auto;background:#fff;border-radius:12px;padding:32px;text-align:center">' +
-        '<h1 style="margin:0 0 4px;font-size:22px;color:#111">אלרון פרינט</h1>' +
-        '<p style="margin:0 0 20px;color:#888;font-size:14px">כלי ה-AI של אלרון פרינט</p>' +
+        '<h1 style="margin:0 0 4px;font-size:22px;color:#111">' + NAME + '</h1>' +
+        '<p style="margin:0 0 20px;color:#888;font-size:14px">' + SUB + '</p>' +
         '<p style="margin:0 0 24px;color:#555;font-size:15px">זה קוד הכניסה שלך:</p>' +
         '<div style="font-size:38px;font-weight:700;letter-spacing:10px;color:#2f6fed;' +
              'background:#f0f4ff;border-radius:10px;padding:18px 0;margin-bottom:24px">' + code + '</div>' +
@@ -165,9 +169,9 @@ async function sendCodeEmail(email, code) {
       "Content-Type": "application/json"
     },
     body: JSON.stringify({
-      from: FROM,
+      from: netz ? 'התראת נת"צ <academy@elronprint.co.il>' : FROM,
       to: [email],
-      subject: "קוד הכניסה שלך לאלרון פרינט: " + code,
+      subject: (netz ? 'קוד הכניסה שלך להתראת נת"צ: ' : "קוד הכניסה שלך לאלרון פרינט: ") + code,
       html: html
     })
   });
@@ -200,7 +204,7 @@ async function studentByToken(token) {
 
 /* ---------- הפעולות ---------- */
 
-async function doSend(email) {
+async function doSend(email, brand) {
   const since = new Date(Date.now() - 3600 * 1000).toISOString();
   const recent = await sbGet(
     "login_codes?email=eq." + enc(email) + "&created_at=gte." + enc(since) + "&select=id"
@@ -216,7 +220,7 @@ async function doSend(email) {
     expires_at: plus(CODE_TTL_MIN * 60 * 1000)
   }, "return=minimal");
 
-  await sendCodeEmail(email, code);
+  await sendCodeEmail(email, code, brand);
   return { status: 200, body: { sent: true, ttlMinutes: CODE_TTL_MIN } };
 }
 
@@ -904,8 +908,10 @@ async function doEnglishChat(body) {
 
 // נת"צ בדומיין העצמאי (netz.elronprint.co.il): בלי חתימת App Proxy של שופיפיי,
 // רק לפעולות הנת"צ, ורק מהמקור המותר.
-const BUSLANE_ORIGINS = ["https://netz.elronprint.co.il"];
+const BUSLANE_ORIGINS = ["https://netz.elronprint.co.il", "https://elronprint-studio-api.vercel.app"];
 const BUSLANE_ACTIONS = ["send", "verify", "logout", "buslaneStatus", "buslaneData", "buslanePlay"];
+// דף הניהול העצמאי (netz/admin.html באותו שרת) — רשימת המנויים. adminList מוגן ממילא בבדיקת בעלים (requireOwner).
+const BUSLANE_ADMIN_ORIGIN = "https://elronprint-studio-api.vercel.app";
 
 export default async function handler(req, res) {
   res.setHeader("Cache-Control", "no-store");
@@ -932,7 +938,8 @@ export default async function handler(req, res) {
     body = body || {};
 
     const bodyAction = String(body.action || "");
-    const buslaneOnly = fromBuslaneOrigin && BUSLANE_ACTIONS.indexOf(bodyAction) !== -1;
+    const buslaneOnly = fromBuslaneOrigin && (BUSLANE_ACTIONS.indexOf(bodyAction) !== -1 ||
+      (origin === BUSLANE_ADMIN_ORIGIN && bodyAction === "adminList"));
     if (!buslaneOnly && !verifyProxySignature(req.query || {})) {
       return res.status(401).json({ error: "חתימה לא תקינה" });
     }
@@ -950,7 +957,8 @@ export default async function handler(req, res) {
       if (String(body.app || "") === "english" && !isOwnerEmail(email)) {
         return res.status(403).json({ error: "השיחה החופשית עדיין לא פתוחה להרשמה." });
       }
-      const out = await doSend(email);
+      const brand = (fromBuslaneOrigin || String(body.app || "") === "netz") ? "netz" : "";
+      const out = await doSend(email, brand);
       return res.status(out.status).json(out.body);
     }
 
