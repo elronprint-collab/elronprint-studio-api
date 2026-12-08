@@ -18,6 +18,10 @@
 <div id="bad-msg" style="text-align:center;color:#aaa;margin:8px 0"></div>
 <div id="bad-stats" style="display:flex;gap:8px;margin-bottom:12px"></div>
 <div id="bad-list"></div>
+<h3 style="margin:18px 0 6px;font-size:17px">בקשות להיות בודקים (<span id="tr-n">0</span>)</h3>
+<div style="font-size:13px;color:#aaa">מהדף netz/join.html. העתק את כולם והדבק ב-Play Console ← Alpha ← בודקים ← הרשימה "בודקים".</div>
+<button id="tr-copy" style="padding:10px 14px;margin:8px 0;border:0;border-radius:9px;background:#2c3e50;color:#fff;font-weight:700">העתק את כל המיילים</button>
+<div id="tr-list"></div>
 <script>
 (function(){
 var A="/api/auth",K="epai_token",$=function(i){return document.getElementById(i)},em="",step=0;
@@ -50,8 +54,12 @@ d.appendChild(m);d.appendChild(i);if(typeof s.sessions==="number")d.appendChild(
 $("bad-b").onclick=function(){
 if(step===0){em=$("bad-e").value.trim().toLowerCase();if(em.indexOf("@")<1){msg("מייל לא תקין.");return}
 call({action:"send",email:em}).then(function(r){if(r.s!==200){msg((r.j&&r.j.error)||"שליחה נכשלה.");return}step=1;$("bad-c").style.display="";$("bad-b").textContent="כניסה";msg("הקוד נשלח.")})}
-else{call({action:"verify",email:em,code:$("bad-c").value.trim()}).then(function(r){if(r.s!==200||!r.j||!r.j.token){msg((r.j&&r.j.error)||"קוד שגוי.");return}try{localStorage.setItem(K,r.j.token)}catch(e){}load()})}}
+else{call({action:"verify",email:em,code:$("bad-c").value.trim()}).then(function(r){if(r.s!==200||!r.j||!r.j.token){msg((r.j&&r.j.error)||"קוד שגוי.");return}try{localStorage.setItem(K,r.j.token)}catch(e){}load();loadTesters()})}}
 load();
+function loadTesters(){var t=tk();if(!t)return;call({action:"testerList",token:t}).then(function(r){if(r.s!==200)return;var rows=r.j.requests||[];$("tr-n").textContent=rows.length;var L=$("tr-list");L.innerHTML="";
+rows.forEach(function(x){var d=document.createElement("div");d.dir="ltr";d.style.cssText="text-align:right;background:#1c1c1c;border-radius:8px;padding:8px 10px;margin-bottom:4px;font-size:14px";d.textContent=x.email+"  ·  "+new Date(x.created_at).toLocaleDateString("he-IL");L.appendChild(d)});
+$("tr-copy").onclick=function(){var txt=rows.map(function(x){return x.email}).join(", ");if(navigator.clipboard)navigator.clipboard.writeText(txt).then(function(){msg("הועתקו "+rows.length+" מיילים.")},function(){msg(txt)});else msg(txt)}})}
+loadTesters();
 })();
 </script>
 </div>

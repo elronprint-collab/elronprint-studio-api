@@ -652,6 +652,25 @@ async function requireOwner(token) {
   return { session: s };
 }
 
+/* ---------- בקשות להיות בודק (דף ההצטרפות netz/join.html) ----------
+   טבלת netz_tester_requests: id, email (ייחודי), created_at. רק השרת ניגש אליה. */
+async function doTesterJoin(body) {
+  const email = String(body.email || "").trim().toLowerCase();
+  if (email.length > 200 || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) {
+    return { status: 400, body: { error: "כתובת המייל לא תקינה." } };
+  }
+  await sbPost("netz_tester_requests?on_conflict=email", { email: email },
+    "resolution=ignore-duplicates,return=minimal");
+  return { status: 200, body: { ok: true } };
+}
+
+async function doTesterList(body) {
+  const gate = await requireOwner(body.token);
+  if (gate.err) return gate.err;
+  const rows = await sbGet("netz_tester_requests?select=email,created_at&order=created_at.desc&limit=1000");
+  return { status: 200, body: { requests: rows } };
+}
+
 async function doAdminList(body) {
   const gate = await requireOwner(body.token);
   if (gate.err) return gate.err;
@@ -948,7 +967,7 @@ export default async function handler(req, res) {
 
     const bodyAction = String(body.action || "");
     const buslaneOnly = fromBuslaneOrigin && (BUSLANE_ACTIONS.indexOf(bodyAction) !== -1 ||
-      (origin === BUSLANE_ADMIN_ORIGIN && bodyAction === "adminList"));
+      (origin === BUSLANE_ADMIN_ORIGIN && (bodyAction === "adminList" || bodyAction === "testerJoin" || bodyAction === "testerList")));
     if (!buslaneOnly && !verifyProxySignature(req.query || {})) {
       return res.status(401).json({ error: "חתימה לא תקינה" });
     }
@@ -1051,6 +1070,15 @@ export default async function handler(req, res) {
 
     if (action === "englishChat") {
       const out = await doEnglishChat(body);
+      return res.status(out.status).json(out.body);
+    }
+
+    if (action === "testerJoin") {
+      const out = await doTesterJoin(body);
+      return res.status(out.status).json(out.body);
+    }
+    if (action === "testerList") {
+      const out = await doTesterList(body);
       return res.status(out.status).json(out.body);
     }
 
