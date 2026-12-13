@@ -116,7 +116,7 @@ c.appendChild(t);c.appendChild(s);c.appendChild(btn("הצג במפה","#2c3e50",
 c.appendChild(l.approved?btn("בטל אישור","#c0392b",function(){setOk(l.id,false)}):btn("אשר לכולם","#1db954",function(){if(confirm("לאשר את סימון #"+l.id+"? הוא יופעל אצל כל המשתמשים."))setOk(l.id,true)}));c.appendChild(btn("מחק","#7f1d1d",function(){if(confirm("למחוק לתמיד את סימון #"+l.id+"?"))del("line",l.id)}));L.appendChild(c)});
 var iss=data.issues||[];I.appendChild(title("דיווחי \"בעיה במפה\" ("+iss.length+")"));
 iss.forEach(function(i){var c=card(),t=document.createElement("div");t.style.fontWeight="700";t.textContent="#"+i.id+" · "+kTxt(i);
-var s=document.createElement("div");s.style.cssText="font-size:13px;color:#aaa";s.textContent=fmt(i.created_at)+" · "+i.lat+", "+i.lon;
+var s=document.createElement("div");s.style.cssText="font-size:13px;color:#aaa";s.textContent=fmt(i.created_at)+" · "+i.lat+", "+i.lon+(i.device?" · מכשיר "+String(i.device).slice(0,8):"");
 c.appendChild(t);c.appendChild(s);c.appendChild(btn("הצג במפה","#2c3e50",function(){zoomTo([[i.lat,i.lon]])}));c.appendChild(btn("מחק","#7f1d1d",function(){if(confirm("למחוק לתמיד את דיווח #"+i.id+"?"))del("issue",i.id)}));I.appendChild(c)})}
 function load(){msg("טוען…");rpc("admin_lane_data",{p_secret:pw}).then(function(r){if(r.s!==200||!r.j){setPw("");$("bap-login").style.display="";msg(r.s===400||r.s===404?"סיסמה שגויה, או שעדיין לא הורץ קוד ה-SQL.":"שגיאה בטעינה ("+r.s+").");return}
 setPw(pw);$("bap-login").style.display="none";msg("");data=r.j;render();drawMap()}).catch(function(){msg("אין חיבור לשרת.")})}
