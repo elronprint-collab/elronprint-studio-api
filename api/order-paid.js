@@ -9,6 +9,11 @@
 //   SUPABASE_URL, SUPABASE_SERVICE_KEY   ← כבר קיימים (auth.js משתמש בהם)
 //   SHOPIFY_WEBHOOK_SECRET               ← חדש. מתקבל ממסך יצירת ה-webhook בשופיפיי.
 //
+// 2026-12-20: אותו קובץ משמש גם למעקב הזמנות (בלי פונקציה חדשה — מכסת 12 ב-Hobby):
+//   • webhook "Order update" (orders/updated) לאותה כתובת → שומר סטטוס ומספרי מעקב בטבלה order_tracking
+//   • POST {action:"track", order, email} מדף "מעקב הזמנה" בחנות → מחזיר סטטוס וקישורי מעקב
+//   זיכוי הקרדיטים לא השתנה: הוא רץ רק על orders/paid, בדיוק כמו קודם.
+//
 // ⚠ חובה: bodyParser כבוי. חתימת שופיפיי מחושבת על הבייטים הגולמיים,
 //   ואם Vercel יפרסר את ה-JSON לפני שנחשב את החתימה — היא לעולם לא תתאים.
 
@@ -131,9 +136,118 @@ function orderEmail(order) {
   return String(e).trim().toLowerCase();
 }
 
+/* ---------- מעקב הזמנות ---------- */
+
+/* הגבלת קצב לחיפוש: 10 ניסיונות ל-IP ב-10 דקות — מונע ניחוש של מספרי הזמנה */
+const trackHits = new Map();
+function trackLimited(req) {
+  const fwd = req.headers["x-forwarded-for"];
+  const ip = (typeof fwd === "string" ? fwd.split(",")[0].trim() : "") || "unknown";
+  const now = Date.now();
+  const arr = (trackHits.get(ip) || []).filter(function (t) { return now - t < 600000; });
+  if (arr.length >= 10) { trackHits.set(ip, arr); return true; }
+  arr.push(now);
+  trackHits.set(ip, arr);
+  if (trackHits.size > 5000) trackHits.clear();
+  return false;
+}
+
+function cors(res) {
+  res.setHeader("Access-Control-Allow-Origin", "*");
+  res.setHeader("Access-Control-Allow-Methods", "POST, OPTIONS");
+  res.setHeader("Access-Control-Allow-Headers", "Content-Type");
+}
+
+function orderStatus(order) {
+  if (order.cancelled_at) return "cancelled";
+  const fs = order.fulfillment_status;
+  const ff = Array.isArray(order.fulfillments) ? order.fulfillments : [];
+  if (ff.some(function (f) { return f.shipment_status === "delivered"; }) && fs === "fulfilled") return "delivered";
+  if (fs === "fulfilled") return "shipped";
+  if (fs === "partial") return "partial";
+  if (order.financial_status === "pending") return "pending";
+  return "processing";
+}
+
+function trackingRow(order) {
+  const ff = Array.isArray(order.fulfillments) ? order.fulfillments : [];
+  const tracking = [];
+  for (const f of ff) {
+    if (f.status === "cancelled") continue;
+    const nums = Array.isArray(f.tracking_numbers) && f.tracking_numbers.length ? f.tracking_numbers
+               : (f.tracking_number ? [f.tracking_number] : []);
+    const urls = Array.isArray(f.tracking_urls) ? f.tracking_urls : (f.tracking_url ? [f.tracking_url] : []);
+    if (!nums.length && !urls.length) {
+      tracking.push({ company: f.tracking_company || "", number: "", url: "", shipment: f.shipment_status || "", at: f.created_at || null });
+    }
+    nums.forEach(function (n, i) {
+      tracking.push({ company: f.tracking_company || "", number: String(n), url: urls[i] || urls[0] || "",
+                      shipment: f.shipment_status || "", at: f.created_at || null });
+    });
+  }
+  const items = (Array.isArray(order.line_items) ? order.line_items : []).map(function (it) {
+    return { title: String(it.title || ""), variant: String(it.variant_title || ""), qty: parseInt(it.quantity, 10) || 1 };
+  });
+  return {
+    order_id: order.id,
+    order_number: parseInt(order.order_number, 10) || parseInt(String(order.name || "").replace(/\D/g, ""), 10) || null,
+    email: orderEmail(order),
+    status: orderStatus(order),
+    tracking: tracking,
+    items: items,
+    ordered_at: order.created_at || null,
+    source_updated_at: order.updated_at || new Date().toISOString(),
+    updated_at: new Date().toISOString()
+  };
+}
+
+/* שומר את מצב ההזמנה. webhooks יכולים להגיע לא לפי הסדר — עדכון ישן לא דורס חדש. */
+async function saveTracking(order) {
+  if (!order || !order.id) return;
+  const row = trackingRow(order);
+  const cur = await sbGet("order_tracking?order_id=eq." + enc(order.id) + "&select=source_updated_at&limit=1");
+  if (cur[0] && cur[0].source_updated_at &&
+      new Date(cur[0].source_updated_at).getTime() > new Date(row.source_updated_at).getTime()) {
+    return;
+  }
+  await sbPost("order_tracking?on_conflict=order_id", row, "resolution=merge-duplicates,return=minimal");
+}
+
+async function handleTrack(req, res, raw) {
+  cors(res);
+  if (trackLimited(req)) {
+    return res.status(429).json({ error: "יותר מדי ניסיונות. נסו שוב בעוד כמה דקות." });
+  }
+  let body = {};
+  try { body = JSON.parse(raw.toString("utf8") || "{}"); } catch (e) { body = {}; }
+  const num = parseInt(String(body.order || "").replace(/\D/g, ""), 10);
+  const email = String(body.email || "").trim().toLowerCase();
+  if (!num || !email || email.indexOf("@") < 0) {
+    return res.status(400).json({ error: "יש להזין מספר הזמנה וכתובת מייל." });
+  }
+  try {
+    const rows = await sbGet(
+      "order_tracking?order_number=eq." + enc(num) + "&email=eq." + enc(email) +
+      "&select=order_number,status,tracking,items,ordered_at,updated_at&limit=1"
+    );
+    if (!rows.length) {
+      // אותה תשובה גם כשמספר ההזמנה קיים עם מייל אחר — לא חושפים שההזמנה קיימת
+      return res.status(404).json({ error: "notfound" });
+    }
+    return res.status(200).json({ ok: true, order: rows[0] });
+  } catch (e) {
+    console.error("[track] lookup failed", String(e && e.message ? e.message : e));
+    return res.status(500).json({ error: "שגיאה זמנית. נסו שוב בעוד רגע." });
+  }
+}
+
 /* ---------- handler ---------- */
 
 export default async function handler(req, res) {
+  if (req.method === "OPTIONS") {
+    cors(res);
+    return res.status(204).end();
+  }
   if (req.method !== "POST") {
     return res.status(405).json({ error: "POST בלבד" });
   }
@@ -144,6 +258,11 @@ export default async function handler(req, res) {
   } catch (e) {
     console.error("[order-paid] could not read body:", e);
     return res.status(400).send("bad body");
+  }
+
+  /* בקשה מדף "מעקב הזמנה" — אין לה חתימת שופיפיי */
+  if (!req.headers["x-shopify-hmac-sha256"]) {
+    return handleTrack(req, res, raw);
   }
 
   if (!validSignature(raw, req.headers["x-shopify-hmac-sha256"])) {
@@ -157,6 +276,22 @@ export default async function handler(req, res) {
     order = JSON.parse(raw.toString("utf8"));
   } catch (e) {
     return res.status(400).send("bad json");
+  }
+
+  /* מעקב הזמנות: כל webhook של הזמנה מעדכן את הטבלה. כישלון כאן לא עוצר זיכוי קרדיטים. */
+  const topic = String(req.headers["x-shopify-topic"] || "");
+  if (topic.indexOf("fulfillments/") === 0) {
+    return res.status(200).send("fulfillment topic ignored — orders/updated carries tracking");
+  }
+  try {
+    await saveTracking(order);
+  } catch (e) {
+    console.error("[track] save failed for order", order.id, String(e && e.message ? e.message : e));
+    if (topic && topic !== "orders/paid") return res.status(500).send("retry");
+  }
+  /* זיכוי קרדיטים רק על orders/paid — אחרת כל עדכון הזמנה היה מנסה לזכות */
+  if (topic && topic !== "orders/paid") {
+    return res.status(200).send("tracking saved");
   }
 
   const totals = creditsInOrder(order);
