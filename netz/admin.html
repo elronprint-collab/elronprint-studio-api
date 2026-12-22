@@ -79,7 +79,8 @@ loadTesters();
 <script>
 (function(){
 var SB="https://etzuljxmyfrwndeulvqq.supabase.co/rest/v1/rpc/",PK="sb_publishable_mx5gpAT2wPfYydwemvGovQ_dhrsLBi0",PWK="bla_admin_pw";
-var TOKEN="pk.eyJ1IjoiZWxyb25wcmludCIsImEiOiJjbXc0dmZ3a3cwMDNpMnhxeHYydnY3YzZrIn0.rRujX6MCOv-8hXZw7wNK5A",V="3.4.0";
+/* מפה חינמית בלי מפתח: MapLibre + OpenFreeMap (במקום Mapbox, 2026-12-22) */
+var CDN="https://cdn.jsdelivr.net/npm/",STYLE="https://tiles.openfreemap.org/styles/liberty";
 var $=function(i){return document.getElementById(i)},pw="",data=null,map=null,mapReady=false;
 function msg(t){$("bap-msg").textContent=t||""}
 function rpc(fn,body){return fetch(SB+fn,{method:"POST",headers:{apikey:PK,"Content-Type":"application/json"},body:JSON.stringify(body)}).then(function(r){return r.text().then(function(t){var j=null;try{j=t?JSON.parse(t):null}catch(e){}return {s:r.status,j:j}})})}
@@ -92,12 +93,13 @@ function kk(k){return k==="missing"?"miss":k==="camera"?"cam":(k==="confirm_yes"
 function kTxt(i){var k=i.kind;if(k==="missing")return "יש כאן נת\"צ שחסר במפה";if(k==="camera")return "📷 מצלמת נת\"צ";if(k==="confirm_yes")return "✅ נהג אישר: כן"+(i.lane_id?" (על דיווח "+i.lane_id+")":"");if(k==="confirm_no")return "❌ נהג ענה: לא"+(i.lane_id?" (על דיווח "+i.lane_id+")":"");return "התראה שגויה, אין כאן נת\"צ"}
 function geo(){var f=[];(data.lines||[]).forEach(function(l){if(!okPts(l.pts))return;f.push({type:"Feature",properties:{k:l.approved?"ok":"wait"},geometry:{type:"LineString",coordinates:l.pts.map(function(q){return [q[1],q[0]]})}})});
 (data.issues||[]).forEach(function(i){if(typeof i.lat!=="number"||typeof i.lon!=="number")return;f.push({type:"Feature",properties:{k:kk(i.kind)},geometry:{type:"Point",coordinates:[i.lon,i.lat]}})});return {type:"FeatureCollection",features:f}}
-function loadMap(cb){if(window.mapboxgl){cb();return}var l=document.createElement("link");l.rel="stylesheet";l.href="https://api.mapbox.com/mapbox-gl-js/v"+V+"/mapbox-gl.css";document.head.appendChild(l);var s=document.createElement("script");s.src="https://api.mapbox.com/mapbox-gl-js/v"+V+"/mapbox-gl.js";s.onload=cb;document.head.appendChild(s)}
+function loadMap(cb){if(window.maplibregl){cb();return}var l=document.createElement("link");l.rel="stylesheet";l.href=CDN+"maplibre-gl@5.6.0/dist/maplibre-gl.css";document.head.appendChild(l);var s=document.createElement("script");s.src=CDN+"maplibre-gl@5.6.0/dist/maplibre-gl.js";s.onload=cb;s.onerror=function(){msg("המפה לא נטענה.")};document.head.appendChild(s)}
+function hebrew(){map.getStyle().layers.forEach(function(y){if(y.type==="symbol"&&y.layout&&y.layout["text-field"]&&JSON.stringify(y.layout["text-field"]).indexOf("name")!==-1)map.setLayoutProperty(y.id,"text-field",["coalesce",["get","name:he"],["get","name"]])})}
 function drawMap(){$("bap-map").style.display="block";$("bap-legend").style.display="";
 if(map){if(mapReady)map.getSource("d").setData(geo());return}
-loadMap(function(){try{mapboxgl.accessToken=TOKEN;try{mapboxgl.setRTLTextPlugin("https://api.mapbox.com/mapbox-gl-js/plugins/mapbox-gl-rtl-text/v0.3.0/mapbox-gl-rtl-text.js",null,true)}catch(e){}
-map=new mapboxgl.Map({container:"bap-map",style:"mapbox://styles/mapbox/dark-v11",center:[34.85,32.1],zoom:8,language:"he"});
-map.on("load",function(){map.addSource("d",{type:"geojson",data:geo()});
+loadMap(function(){try{try{maplibregl.setRTLTextPlugin(CDN+"@mapbox/mapbox-gl-rtl-text@0.3.0/dist/mapbox-gl-rtl-text.js",true)}catch(e){}
+map=new maplibregl.Map({container:"bap-map",style:STYLE,center:[34.85,32.1],zoom:8});
+map.on("load",function(){try{hebrew()}catch(e){}map.addSource("d",{type:"geojson",data:geo()});
 map.addLayer({id:"l",type:"line",source:"d",filter:["==","$type","LineString"],paint:{"line-width":5,"line-color":["match",["get","k"],"ok","#1db954","#ff9f1a"]}});
 map.addLayer({id:"p",type:"circle",source:"d",filter:["==","$type","Point"],paint:{"circle-radius":7,"circle-stroke-color":"#fff","circle-stroke-width":2,"circle-color":["match",["get","k"],"miss","#4da3ff","cam","#b266ff","ans","#9a9aa0","#ff4d4d"]}});mapReady=true})}catch(e){msg("המפה לא נטענה.")}})}
 function zoomTo(pts){if(!map||!mapReady)return;var a=90,b=180,c=-90,d=-180;pts.forEach(function(q){a=Math.min(a,q[0]);c=Math.max(c,q[0]);b=Math.min(b,q[1]);d=Math.max(d,q[1])});
