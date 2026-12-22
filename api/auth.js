@@ -362,8 +362,7 @@ async function doBuslanePlay(body) {
   if (!c.ok && c.status) {
     // גוגל דחתה את הבקשה עצמה (הרשאה / API כבוי / טוקן לא מוכר) — זה לא אומר שהמנוי לא פעיל.
     console.error("buslanePlay: Google API " + c.status + " " + (c.error || ""));
-    return { status: 502, body: { error: "לא הצלחנו לאמת מול גוגל (שגיאה " + c.status + "). נסה \"שחזור רכישה\"." +
-      /* זמני 2026-12-22 — אבחון, להסיר */ "\n\n" + String(c.account || "") + "\n\n" + String(c.error || "").slice(0, 300) } };
+    return { status: 502, body: { error: "לא הצלחנו לאמת מול גוגל (שגיאה " + c.status + "). נסה \"שחזור רכישה\"." } };
   }
   if (!c.ok) {
     console.error("buslanePlay: not active, state=" + c.state + " expiry=" + c.expiry);
