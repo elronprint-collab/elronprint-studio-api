@@ -59,7 +59,7 @@ export async function playCheck(purchaseToken) {
     headers: { Authorization: "Bearer " + tok }
   });
   const j = await r.json().catch(function () { return {}; });
-  if (!r.ok) return { ok: false, status: r.status, error: j && j.error && j.error.message };
+  if (!r.ok) return { ok: false, status: r.status, error: j && j.error && j.error.message, account: serviceAccount().client_email };
   const items = Array.isArray(j.lineItems) ? j.lineItems : [];
   let expiry = 0;
   for (let i = 0; i < items.length; i++) {
