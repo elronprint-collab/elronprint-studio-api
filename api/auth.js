@@ -359,7 +359,15 @@ async function doBuslanePlay(body) {
     return { status: 409, body: { error: "הרכישה הזו כבר משויכת לחשבון אחר." } };
   }
   const c = await playCheck(pt);
-  if (!c.ok) return { status: 402, body: { error: "המנוי ב-Google Play לא פעיל.", state: c.state || null } };
+  if (!c.ok && c.status) {
+    // גוגל דחתה את הבקשה עצמה (הרשאה / API כבוי / טוקן לא מוכר) — זה לא אומר שהמנוי לא פעיל.
+    console.error("buslanePlay: Google API " + c.status + " " + (c.error || ""));
+    return { status: 502, body: { error: "לא הצלחנו לאמת מול גוגל (שגיאה " + c.status + "). נסה \"שחזור רכישה\"." } };
+  }
+  if (!c.ok) {
+    console.error("buslanePlay: not active, state=" + c.state + " expiry=" + c.expiry);
+    return { status: 402, body: { error: "המנוי ב-Google Play לא פעיל. (" + (String(c.state || "").replace("SUBSCRIPTION_STATE_", "") || "ללא מצב") + ")", state: c.state || null } };
+  }
   if (!c.acknowledged) await playAcknowledge(pt).catch(function () {});
   if (!owned[0]) {
     await sbPost("buslane_play", { token_hash: th, purchase_token: pt, student_id: String(s.studentId), expiry: c.expiry }, "return=minimal");
