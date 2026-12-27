@@ -12,6 +12,7 @@
 // 2026-12-20: אותו קובץ משמש גם למעקב הזמנות (בלי פונקציה חדשה — מכסת 12 ב-Hobby):
 //   • webhook "Order update" (orders/updated) לאותה כתובת → שומר סטטוס ומספרי מעקב בטבלה order_tracking
 //   • POST {action:"track", order, email} מדף "מעקב הזמנה" בחנות → מחזיר סטטוס וקישורי מעקב
+//   • 2026-12-27: כניסת מנהל — המייל של העסק + TRACK_ADMIN_CODE (משתנה סביבה, 8 תווים לפחות) → מעקב לכל הזמנה
 //   זיכוי הקרדיטים לא השתנה: הוא רץ רק על orders/paid, בדיוק כמו קודם.
 //
 // ⚠ חובה: bodyParser כבוי. חתימת שופיפיי מחושבת על הבייטים הגולמיים,
@@ -152,6 +153,24 @@ function trackLimited(req) {
   return false;
 }
 
+/* חיפוש מוצלח של המנהל לא נספר — אחרת הוא נחסם אחרי 10 הזמנות */
+function trackUncount(req) {
+  const fwd = req.headers["x-forwarded-for"];
+  const ip = (typeof fwd === "string" ? fwd.split(",")[0].trim() : "") || "unknown";
+  const arr = trackHits.get(ip);
+  if (arr) arr.pop();
+}
+
+/* המייל של העסק ידוע ללקוחות, ולכן הוא לבדו לא פותח כלום — חייבים גם קוד */
+const TRACK_ADMIN_EMAIL = "elronprint@gmail.com";
+function adminCodeState(code) {
+  const real = String(process.env.TRACK_ADMIN_CODE || "").trim();
+  if (real.length < 8) return "unset";
+  const a = crypto.createHash("sha256").update(real).digest();
+  const b = crypto.createHash("sha256").update(String(code || "").trim()).digest();
+  return crypto.timingSafeEqual(a, b) ? "ok" : "bad";
+}
+
 function cors(res) {
   res.setHeader("Access-Control-Allow-Origin", "*");
   res.setHeader("Access-Control-Allow-Methods", "POST, OPTIONS");
@@ -225,9 +244,16 @@ async function handleTrack(req, res, raw) {
   if (!num || !email || email.indexOf("@") < 0) {
     return res.status(400).json({ error: "יש להזין מספר הזמנה וכתובת מייל." });
   }
+  const isAdmin = email === TRACK_ADMIN_EMAIL;
+  if (isAdmin) {
+    const state = adminCodeState(body.code);
+    if (state === "unset") return res.status(503).json({ error: "קוד מנהל עוד לא הוגדר בשרת." });
+    if (state !== "ok") return res.status(403).json({ error: "קוד מנהל שגוי." });
+    trackUncount(req);
+  }
   try {
     const rows = await sbGet(
-      "order_tracking?order_number=eq." + enc(num) + "&email=eq." + enc(email) +
+      "order_tracking?order_number=eq." + enc(num) + (isAdmin ? "" : "&email=eq." + enc(email)) +
       "&select=order_number,status,tracking,items,ordered_at,updated_at&limit=1"
     );
     if (!rows.length) {
