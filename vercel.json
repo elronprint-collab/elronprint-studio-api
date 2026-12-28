@@ -4,5 +4,8 @@
       "maxDuration": 60,
       "includeFiles": "node_modules/**/{DejaVuSans-Bold,PlayfairDisplay_700Bold,DancingScript_700Bold,Oswald_700Bold}.ttf"
     }
-  }
+  },
+  "crons": [
+    { "path": "/api/order-paid", "schedule": "0 7 * * *" }
+  ]
 }
