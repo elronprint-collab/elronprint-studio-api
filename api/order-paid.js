@@ -13,6 +13,10 @@
 //   • webhook "Order update" (orders/updated) לאותה כתובת → שומר סטטוס ומספרי מעקב בטבלה order_tracking
 //   • POST {action:"track", order, email} מדף "מעקב הזמנה" בחנות → מחזיר סטטוס וקישורי מעקב
 //   • 2026-12-27: כניסת מנהל — המייל של העסק + TRACK_ADMIN_CODE (משתנה סביבה, 8 תווים לפחות) → מעקב לכל הזמנה
+//   • 2026-12-28: סימון "נמסר" אוטומטי. קורא מ-Printify מה נמסר, מוצא את ההזמנה לפי מספר מעקב,
+//     ומסמן בשופיפיי (שופיפיי שולח ללקוח את מייל "נמסר"). כל עוד DELIVERED_LIVE=false הוא רק מציג רשימה.
+//     דף הרשימה: GET /api/order-paid?job=delivered (נפתח עם TRACK_ADMIN_CODE).
+//     משתני סביבה: PRINTIFY_TOKEN. לסימון עצמו גם: SHOPIFY_API_CLIENT_ID, SHOPIFY_API_CLIENT_SECRET, CRON_SECRET.
 //   זיכוי הקרדיטים לא השתנה: הוא רץ רק על orders/paid, בדיוק כמו קודם.
 //
 // ⚠ חובה: bodyParser כבוי. חתימת שופיפיי מחושבת על הבייטים הגולמיים,
@@ -239,6 +243,7 @@ async function handleTrack(req, res, raw) {
   }
   let body = {};
   try { body = JSON.parse(raw.toString("utf8") || "{}"); } catch (e) { body = {}; }
+  if (body && body.action === "delivered") return handleDeliveredList(res, body);
   const num = parseInt(String(body.order || "").replace(/\D/g, ""), 10);
   const email = String(body.email || "").trim().toLowerCase();
   if (!num || !email || email.indexOf("@") < 0) {
@@ -267,12 +272,215 @@ async function handleTrack(req, res, raw) {
   }
 }
 
+/* ---------- סימון "נמסר" ---------- */
+
+/* false = רק רשימה, שום דבר לא נכתב לשופיפיי ושום לקוח לא מקבל מייל. */
+const DELIVERED_LIVE = false;
+/* רק משלוחים שנמסרו אחרי המועד הזה. לקוחות ישנים לא יקבלו מייל. */
+const DELIVERED_SINCE = Date.parse("2026-12-28T16:00:00+02:00");
+const PRINTIFY_SHOP = "26392235";
+const SHOPIFY_SHOP = "mxgb4q-em.myshopify.com";
+const SHOPIFY_API = "https://" + SHOPIFY_SHOP + "/admin/api/2026-10/graphql.json";
+
+function normTracking(n) { return String(n || "").replace(/\s+/g, "").toUpperCase(); }
+
+/* כל המשלוחים ש-Printify מסמן כנמסרו. עד 10 הזמנות בעמוד — מגבלה של Printify. */
+async function printifyDelivered() {
+  const token = String(process.env.PRINTIFY_TOKEN || "").trim();
+  if (!token) throw new Error("NO_PRINTIFY_TOKEN");
+  const out = [];
+  for (let page = 1; page <= 10; page++) {
+    const r = await fetch("https://api.printify.com/v1/shops/" + PRINTIFY_SHOP + "/orders.json?limit=10&page=" + page, {
+      headers: { Authorization: "Bearer " + token, "User-Agent": "NodeJS" }
+    });
+    if (r.status === 401 || r.status === 403) throw new Error("BAD_PRINTIFY_TOKEN");
+    if (!r.ok) throw new Error("Printify orders -> " + r.status);
+    const j = await r.json();
+    const rows = Array.isArray(j.data) ? j.data : [];
+    for (const o of rows) {
+      const label = String((o.metadata && o.metadata.shop_order_label) || "");
+      for (const sh of (Array.isArray(o.shipments) ? o.shipments : [])) {
+        if (!sh.delivered_at || !sh.number) continue;
+        out.push({ label: label, number: normTracking(sh.number), delivered_at: sh.delivered_at });
+      }
+    }
+    if (rows.length < 10 || (j.last_page && page >= j.last_page)) break;
+  }
+  return out;
+}
+
+/* Printify שולח תאריך בלי אזור זמן ("2026-12-28 10:00:00+00:00" או בלי הסיומת) */
+function deliveredTime(v) {
+  let t = String(v || "").trim().replace(" ", "T");
+  if (t && !/(Z|[+-]\d\d:?\d\d)$/i.test(t)) t += "Z";
+  const n = Date.parse(t);
+  return isNaN(n) ? 0 : n;
+}
+
+async function shopifyToken() {
+  const id = String(process.env.SHOPIFY_API_CLIENT_ID || "").trim();
+  const secret = String(process.env.SHOPIFY_API_CLIENT_SECRET || "").trim();
+  if (!id || !secret) throw new Error("NO_SHOPIFY_KEY");
+  const r = await fetch("https://" + SHOPIFY_SHOP + "/admin/oauth/access_token", {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded", Accept: "application/json" },
+    body: new URLSearchParams({ grant_type: "client_credentials", client_id: id, client_secret: secret })
+  });
+  const j = await r.json().catch(function () { return {}; });
+  if (!r.ok || !j.access_token) throw new Error("BAD_SHOPIFY_KEY");
+  return j.access_token;
+}
+
+async function shopifyGql(token, query, variables) {
+  const r = await fetch(SHOPIFY_API, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-Shopify-Access-Token": token },
+    body: JSON.stringify({ query: query, variables: variables || {} })
+  });
+  const j = await r.json().catch(function () { return {}; });
+  if (!r.ok || j.errors || !j.data) throw new Error("Shopify -> " + r.status + " " + JSON.stringify(j.errors || "").slice(0, 300));
+  return j.data;
+}
+
+/* מספר מעקב → המשלוח בשופיפיי. מספר שמופיע ביותר ממשלוח אחד מסומן null — לא מנחשים. */
+async function shopifyShipments(token) {
+  const map = new Map();
+  const d = await shopifyGql(token,
+    "{orders(first:100,sortKey:CREATED_AT,reverse:true,query:\"fulfillment_status:shipped OR fulfillment_status:partial\")" +
+    "{nodes{name cancelledAt fulfillments(first:10){id status displayStatus trackingInfo(first:10){number}}}}}");
+  for (const o of d.orders.nodes) {
+    if (o.cancelledAt) continue;
+    for (const f of o.fulfillments) {
+      if (f.status !== "SUCCESS") continue;
+      for (const t of f.trackingInfo) {
+        const n = normTracking(t.number);
+        if (!n) continue;
+        map.set(n, map.has(n) && map.get(n) && map.get(n).id !== f.id ? null : { id: f.id, order: o.name, done: f.displayStatus === "DELIVERED" });
+      }
+    }
+  }
+  return map;
+}
+
+/* מחזיר מה ייעשה עם כל משלוח. כותב לשופיפיי רק כש-write=true וגם DELIVERED_LIVE=true. */
+async function runDelivered(write) {
+  const live = write === true && DELIVERED_LIVE === true;
+  const list = await printifyDelivered();
+  let token = "", ships = null;
+  try {
+    token = await shopifyToken();
+    ships = await shopifyShipments(token);
+  } catch (e) {
+    if (live || String(e.message) !== "NO_SHOPIFY_KEY") throw e;   // במצב רשימה אפשר גם בלי מפתח שופיפיי
+  }
+  const rows = [], seen = new Set();
+  for (const s of list) {
+    if (seen.has(s.number)) continue;
+    seen.add(s.number);
+    const row = { order: s.label, number: s.number, delivered_at: s.delivered_at, result: "" };
+    rows.push(row);
+    if (deliveredTime(s.delivered_at) < DELIVERED_SINCE) { row.result = "old"; continue; }
+    if (!ships) { row.result = "would-mark"; continue; }
+    const hit = ships.get(s.number);
+    if (!hit) { row.result = "no-match"; continue; }
+    row.order = hit.order;
+    if (hit.done) { row.result = "already"; continue; }
+    if (!live) { row.result = "would-mark"; continue; }
+    try {
+      const d = await shopifyGql(token,
+        "mutation($e:FulfillmentEventInput!){fulfillmentEventCreate(fulfillmentEvent:$e){fulfillmentEvent{id} userErrors{message}}}",
+        { e: { fulfillmentId: hit.id, status: "DELIVERED" } });
+      const errs = d.fulfillmentEventCreate.userErrors || [];
+      row.result = errs.length ? "failed" : "marked";
+      if (errs.length) console.error("[delivered]", hit.order, errs[0].message);
+    } catch (e) {
+      row.result = "failed";
+      console.error("[delivered]", hit.order, String(e.message));
+    }
+  }
+  return { live: DELIVERED_LIVE, shopify: !!ships, rows: rows };
+}
+
+const DELIVERED_ERRORS = {
+  NO_PRINTIFY_TOKEN: "המפתח של Printify עוד לא הוכנס לשרת.",
+  BAD_PRINTIFY_TOKEN: "Printify לא קיבל את המפתח. צריך ליצור מפתח חדש.",
+  NO_SHOPIFY_KEY: "המפתח של שופיפיי עוד לא הוכנס לשרת.",
+  BAD_SHOPIFY_KEY: "שופיפיי לא קיבל את המפתח."
+};
+
+/* הרשימה, אחרי קוד מנהל. לעולם לא כותבת לשופיפיי. */
+async function handleDeliveredList(res, body) {
+  const state = adminCodeState(body.code);
+  if (state === "unset") return res.status(503).json({ error: "קוד מנהל עוד לא הוגדר בשרת." });
+  if (state !== "ok") return res.status(403).json({ error: "קוד מנהל שגוי." });
+  try {
+    return res.status(200).json(await runDelivered(false));
+  } catch (e) {
+    const m = String(e && e.message ? e.message : e);
+    console.error("[delivered] list failed", m);
+    return res.status(502).json({ error: DELIVERED_ERRORS[m] || "הבדיקה נכשלה. נסו שוב בעוד רגע." });
+  }
+}
+
+/* GET: מתזמן Vercel (עם CRON_SECRET) מריץ את הסימון. כל אחד אחר מקבל רק טופס שמבקש קוד. */
+async function handleDeliveredGet(req, res) {
+  const auth = String(req.headers.authorization || "");
+  if (auth) {
+    const secret = String(process.env.CRON_SECRET || "");
+    const a = crypto.createHash("sha256").update("Bearer " + secret).digest();
+    const b = crypto.createHash("sha256").update(auth).digest();
+    if (secret.length < 16 || !crypto.timingSafeEqual(a, b)) return res.status(401).send("unauthorized");
+    if (!DELIVERED_LIVE) return res.status(200).send("list mode");
+    try {
+      const out = await runDelivered(true);
+      const count = function (k) { return out.rows.filter(function (r) { return r.result === k; }).length; };
+      console.log("[delivered] marked", count("marked"), "failed", count("failed"), "no-match", count("no-match"));
+      return res.status(count("failed") ? 500 : 200).send("done");
+    } catch (e) {
+      console.error("[delivered] run failed", String(e && e.message ? e.message : e));
+      return res.status(500).send("failed");
+    }
+  }
+  res.setHeader("Content-Type", "text/html; charset=utf-8");
+  res.setHeader("X-Robots-Tag", "noindex");
+  res.setHeader("Cache-Control", "no-store");
+  return res.status(200).send(DELIVERED_PAGE);
+}
+
+const DELIVERED_PAGE = `<!DOCTYPE html><html lang="he" dir="rtl"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>משלוחים שנמסרו</title>
+<style>body{margin:0;background:#141414;color:#efecec;font:16px/1.6 Arial,sans-serif;padding:20px}
+main{max-width:560px;margin:auto}h1{font-size:22px;margin:0 0 4px}p{margin:0 0 14px;color:#bbb}
+input,button{width:100%;box-sizing:border-box;font:inherit;padding:13px;border-radius:8px;margin:0 0 10px}
+input{background:#1f1f1f;color:#fff;border:1px solid #555}button{background:#00fc25;color:#111;border:0;font-weight:700}
+.r{border:1px solid #333;border-radius:8px;padding:12px;margin:0 0 8px}.r b{display:block}.r.go{border-color:#00fc25}
+#m{font-weight:700;color:#fff}</style></head><body><main><h1>משלוחים שנמסרו</h1>
+<p>רשימה בלבד. הדף הזה לא שולח מייל לאף לקוח.</p>
+<form id="f"><input id="c" type="password" autocomplete="off" placeholder="קוד מנהל" aria-label="קוד מנהל"><button id="b">הצג רשימה</button></form>
+<p id="m" role="status"></p><div id="l"></div></main><script>
+(function(){var T={"would-mark":"יסומן כנמסר, והלקוח יקבל מייל","old":"נמסר לפני ההפעלה. לא יישלח מייל","already":"כבר מסומן כנמסר","no-match":"לא נמצאה הזמנה עם מספר המעקב הזה","marked":"סומן"};
+var $=function(i){return document.getElementById(i)};
+$("f").addEventListener("submit",function(e){e.preventDefault();$("b").disabled=true;$("m").textContent="בודק ב-Printify...";$("l").textContent="";
+fetch(location.pathname,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"delivered",code:$("c").value})})
+.then(function(r){return r.json()}).then(function(d){
+if(d.error){$("m").textContent=d.error;return}
+var n=d.rows.filter(function(x){return x.result==="would-mark"}).length;
+$("m").textContent="נמצאו "+d.rows.length+" משלוחים שנמסרו. "+(n?n+" מהם יסומנו.":"אין כרגע מה לסמן.");
+d.rows.forEach(function(x){var v=document.createElement("div");v.className="r"+(x.result==="would-mark"?" go":"");
+var b=document.createElement("b");b.textContent="הזמנה "+(x.order||"ידנית");v.appendChild(b);
+["מעקב: "+x.number,"נמסר: "+String(x.delivered_at).slice(0,10).split("-").reverse().join("."),T[x.result]||x.result].forEach(function(t){var s=document.createElement("div");s.textContent=t;v.appendChild(s)});
+$("l").appendChild(v)})}).catch(function(){$("m").textContent="אין תשובה מהשרת. נסה שוב."}).then(function(){$("b").disabled=false})})})();
+</script></body></html>`;
+
 /* ---------- handler ---------- */
 
 export default async function handler(req, res) {
   if (req.method === "OPTIONS") {
     cors(res);
     return res.status(204).end();
+  }
+  if (req.method === "GET" && /[?&]job=delivered(&|$)/.test(String(req.url || ""))) {
+    return handleDeliveredGet(req, res);
   }
   if (req.method !== "POST") {
     return res.status(405).json({ error: "POST בלבד" });
