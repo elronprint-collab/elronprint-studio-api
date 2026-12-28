@@ -2257,6 +2257,12 @@ async function doPortalScan(body) {
 
 /* ---------------- handler ---------------- */
 
+const OWNER_ACTIONS = [
+  "screen", "product", "expiry", "deliveryNote", "shopSave", "shopLoad",
+  "shufProbe", "shufItem", "shufSync", "shufLookup", "shufSearch",
+  "ramiProbe", "ramiSync", "mshukUpload", "mshukSync", "portalScan",
+];
+
 export default async function handler(req, res) {
   cors(res, req.headers.origin);
   if (req.method === "OPTIONS") return res.status(204).end();
@@ -2268,8 +2274,10 @@ export default async function handler(req, res) {
   }
 
   try {
-    const rl = await checkRateLimit(req);
-    if (rl && rl.limited) {
+    /* 2026-12-28: checkRateLimit מחזיר null או מספר שניות. הבדיקה הקודמת (rl.limited) אף פעם לא חסמה. */
+    const retryAfter = checkRateLimit(req);
+    if (retryAfter !== null) {
+      res.setHeader("Retry-After", String(retryAfter));
       return res.status(429).json({ error: "יותר מדי בקשות. נסו שוב בעוד רגע." });
     }
   } catch (e) {
@@ -2280,6 +2288,11 @@ export default async function handler(req, res) {
   const action = String(body.action || "").trim();
 
   try {
+    /* 2026-12-28: פעולות שאין בהן בדיקת חשבון משלהן היו פתוחות לכל אחד. מעכשיו: בעלים מחובר בלבד. */
+    if (OWNER_ACTIONS.includes(action)) {
+      const g = await gate(req, body, "document", { ownerOnly: true });
+      if (g.deny) return res.status(g.deny.status).json(g.deny.body);
+    }
     let out;
     switch (action) {
       case "screen":  out = await doScreen(body);        break;
