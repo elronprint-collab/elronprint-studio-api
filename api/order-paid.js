@@ -275,7 +275,7 @@ async function handleTrack(req, res, raw) {
 /* ---------- סימון "נמסר" ---------- */
 
 /* false = רק רשימה, שום דבר לא נכתב לשופיפיי ושום לקוח לא מקבל מייל. */
-const DELIVERED_LIVE = false;
+const DELIVERED_LIVE = true;
 /* רק משלוחים שנמסרו אחרי המועד הזה. לקוחות ישנים לא יקבלו מייל. */
 const DELIVERED_SINCE = Date.parse("2026-12-28T16:00:00+02:00");
 const PRINTIFY_SHOP = "26392235";
@@ -479,7 +479,8 @@ export default async function handler(req, res) {
     cors(res);
     return res.status(204).end();
   }
-  if (req.method === "GET" && /[?&]job=delivered(&|$)/.test(String(req.url || ""))) {
+  /* המתזמן של Vercel מגיע ל-/api/order-paid בלי job, עם כותרת Authorization */
+  if (req.method === "GET" && (req.headers.authorization || /[?&]job=delivered(&|$)/.test(String(req.url || "")))) {
     return handleDeliveredGet(req, res);
   }
   if (req.method !== "POST") {
