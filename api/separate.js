@@ -1169,6 +1169,14 @@ export default async function handler(req, res) {
   }
 
   const body = req.body || {};
+
+  /* 2026-12-28: כל הכלים בשרת פתוחים לבעלים בלבד (OWNER_EMAILS). נבדק כאן לפני כל פעולה,
+     כולל פעולות שהיו חינמיות, כדי שאף קריאה ישירה לכתובת לא תעבור. */
+  {
+    const who = await studentFromToken(body.token || req.headers["x-epai-token"] || (req.query || {}).token).catch(() => null);
+    if (!who) return res.status(401).json({ error: "צריך להתחבר.", needLogin: true });
+    if (!isOwner(who.email)) return res.status(403).json({ error: "הכלי פתוח לבעלים בלבד.", ownerOnly: true });
+  }
   const { image } = body;
   if (!image || typeof image !== "string") return res.status(400).json({ error: "Missing image" });
   const match = image.match(/^data:(image\/\w+);base64,(.+)$/);

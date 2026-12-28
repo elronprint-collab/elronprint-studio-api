@@ -224,7 +224,7 @@ export default async function handler(req, res) {
      תהליך אחר שולח step:"inner" — אז מאמתים אותו אבל לא מחייבים פעמיים. */
   let acct;
   try {
-    acct = await gate(req, body);
+    acct = await gate(req, body, undefined, { ownerOnly: true });
   } catch (e) {
     console.error("[generate] account check failed:", e.message);
     return res.status(503).json({ error: "לא הצלחנו לאמת את החשבון. נסו שוב." });

@@ -138,7 +138,7 @@ export async function chargeRun(student, quota) {
 
 /* עוטף את שלושת השלבים. מחזיר { deny } לעצירה, או { student, quota, owner } להמשך.
    הטוקן נלקח גם מהגוף וגם מכותרת, כדי שכלי שכבר שולח אחד מהם לא יצטרך שינוי. */
-export async function gate(req, body, walletName) {
+export async function gate(req, body, walletName, opts) {
   const token = (body && body.token) || req.headers["x-epai-token"] || null;
   const student = await studentFromToken(token);
   if (!student) {
@@ -149,6 +149,10 @@ export async function gate(req, body, walletName) {
   if (owner) {
     return { student, owner: true,
              quota: { freeLeft: 0, credits: 0, canRun: true, wallet: w.column } };
+  }
+  /* 2026-12-28: כלי העיצוב פתוחים לבעלים בלבד. כלי שקורא עם { ownerOnly: true } עוצר כאן כל מי שאינו ב-OWNER_EMAILS. */
+  if (opts && opts.ownerOnly) {
+    return { deny: { status: 403, body: { error: "הכלי פתוח לבעלים בלבד.", ownerOnly: true } } };
   }
 
   const quota = await quotaFor(student, walletName);

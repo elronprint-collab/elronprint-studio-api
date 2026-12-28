@@ -57,6 +57,8 @@ async function denyReason(token) {
 
   const st = sess.students || {};
   if (isOwnerMail(st.email)) return null;
+  /* 2026-12-28: פתוח לבעלים בלבד. */
+  return { status: 403, body: { error: "הכלי פתוח לבעלים בלבד.", ownerOnly: true } };
 
   const credits = st.avatar_credits || 0;
   if (credits > 0) return null;

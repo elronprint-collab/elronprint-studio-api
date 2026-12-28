@@ -262,7 +262,7 @@ async function handleBackground(req, res, body) {
   /* השער לפני כל קריאה בתשלום, ואחרי בדיקת הקלט — כדי שבקשה פגומה תיפסל בזול. */
   let acct;
   try {
-    acct = await gate(req, body);
+    acct = await gate(req, body, undefined, { ownerOnly: true });
   } catch (e) {
     console.error("[background] account check failed:", e.message);
     return res.status(503).json({ error: "לא הצלחנו לאמת את החשבון. נסו שוב." });
@@ -366,7 +366,7 @@ export default async function handler(req, res) {
   /* השער לפני כל קריאה לפאל, אחרי בדיקת הקלט — כדי שבקשה פגומה תיפסל בזול. */
   let acct;
   try {
-    acct = await gate(req, body);
+    acct = await gate(req, body, undefined, { ownerOnly: true });
   } catch (e) {
     console.error("[eraser] account check failed:", e.message);
     return res.status(503).json({ error: "לא הצלחנו לאמת את החשבון. נסו שוב." });
