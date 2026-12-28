@@ -1,298 +1,233 @@
-import { checkRateLimit } from "./_ratelimit.js";
-import { gate, settle } from "./_account.js";
-import { makePrintFile, uploadCloudinary } from "./_print.js";
-// api/generate.js — שלב 1: יצירת העיצוב (FLUX.1 dev)
-//
-// v2 — תיקון התרגום מעברית.
-// הבעיה בגרסה הקודמת: translate.googleapis.com/translate_a/single הוא endpoint
-// לא רשמי שגוגל חוסמת מכתובות דאטה-סנטר כמו Vercel. הקוד החזיר את הטקסט המקורי
-// בשקט, כך שעברית נשלחה כמו שהיא ל-FLUX — ש-לא מבין עברית ומייצר לפי
-// הסיומת האנגלית בלבד. התוצאה: איור גנרי שאין לו קשר לבקשה.
-//
-// התיקון:
-//   1. התרגום עובר דרך fal (אותו FAL_KEY שכבר קיים) — אמין משרת.
-//   2. גוגל נשאר כגיבוי שני בלבד.
-//   3. אם שניהם נכשלו והטקסט עדיין בעברית — מחזירים שגיאה במקום לייצר זבל.
-//   4. התשובה כוללת promptUsed כדי שאפשר יהיה לראות מה באמת נשלח.
+// ElronPrint - שרת AI בחינם ב-Cloudflare (Worker נפרד, לא נוגע במסיר הרקע)
+// /api/generate: ציור מטקסט בעברית (לכלי "עיצוב עם כיתוב בעברית").
+// /api/remix: "עיצוב מחדש".
+// /api/background: רקעים מלאים (כלי יצירת הרקעים), 1-4 בכל בקשה.
+// צריך חיבור Workers AI בשם AI.
+// שלב 1: מודל ראייה (Llama 4 Scout) מזהה את הדמות והטקסט ובוחר החלפה.
+// שלב 2: FLUX.2 [klein] 4B מצייר מחדש את אותו עיצוב עם הדמות והטקסט החדשים.
+
+const PAGE = new TextDecoder().decode(Uint8Array.from(atob("PCFkb2N0eXBlIGh0bWw+PGh0bWwgbGFuZz0iaGUiIGRpcj0icnRsIj48aGVhZD48bWV0YSBjaGFyc2V0PSJ1dGYtOCI+CjxtZXRhIG5hbWU9InZpZXdwb3J0IiBjb250ZW50PSJ3aWR0aD1kZXZpY2Utd2lkdGgsaW5pdGlhbC1zY2FsZT0xIj48bWV0YSBuYW1lPSJyb2JvdHMiIGNvbnRlbnQ9Im5vaW5kZXgiPgo8dGl0bGU+15HXk9eZ16fXqiDXm9ec15kgQUk8L3RpdGxlPjxzdHlsZT4KYm9keXttYXJnaW46MDtiYWNrZ3JvdW5kOiMxNDE0MTQ7Y29sb3I6I2ZmZjtmb250LWZhbWlseTpzeXN0ZW0tdWksc2Fucy1zZXJpZjtwYWRkaW5nOjE2cHh9Ci5jYXJke21heC13aWR0aDo3NjBweDttYXJnaW46MCBhdXRvO2JhY2tncm91bmQ6IzFjMWMxYztib3JkZXItcmFkaXVzOjE2cHg7cGFkZGluZzoxOHB4fQpoMXtmb250LXNpemU6MjFweDt0ZXh0LWFsaWduOmNlbnRlcjttYXJnaW46MCAwIDE0cHh9CmxhYmVsLmRyb3B7ZGlzcGxheTpibG9jaztib3JkZXI6MnB4IGRhc2hlZCAjNTU1O2JvcmRlci1yYWRpdXM6MTJweDtwYWRkaW5nOjI4cHg7dGV4dC1hbGlnbjpjZW50ZXI7Y3Vyc29yOnBvaW50ZXJ9Ci5ncmlke2Rpc3BsYXk6Z3JpZDtncmlkLXRlbXBsYXRlLWNvbHVtbnM6MWZyIDFmcjtnYXA6MTJweDttYXJnaW4tdG9wOjE0cHh9CkBtZWRpYShtYXgtd2lkdGg6NTYwcHgpey5ncmlke2dyaWQtdGVtcGxhdGUtY29sdW1uczoxZnJ9fQouYm94e2JhY2tncm91bmQ6I2ZmZjtib3JkZXItcmFkaXVzOjEwcHg7bWluLWhlaWdodDoxMjBweDtkaXNwbGF5OmZsZXg7YWxpZ24taXRlbXM6Y2VudGVyO2p1c3RpZnktY29udGVudDpjZW50ZXI7b3ZlcmZsb3c6aGlkZGVufQouYm94IGltZ3ttYXgtd2lkdGg6MTAwJTtkaXNwbGF5OmJsb2NrfQouY2Fwe2ZvbnQtc2l6ZToxM3B4O2NvbG9yOiNhYWE7bWFyZ2luOjZweCAwIDA7dGV4dC1hbGlnbjpjZW50ZXJ9CmJ1dHRvbnt3aWR0aDoxMDAlO21hcmdpbi10b3A6MTRweDtiYWNrZ3JvdW5kOiMwMGZjMjU7Y29sb3I6IzAwMDtib3JkZXI6MDtib3JkZXItcmFkaXVzOjEwcHg7cGFkZGluZzoxM3B4O2ZvbnQtd2VpZ2h0OjgwMDtmb250LXNpemU6MTZweH0KYnV0dG9uOmRpc2FibGVke29wYWNpdHk6LjV9CiNtc2d7dGV4dC1hbGlnbjpjZW50ZXI7bWFyZ2luLXRvcDoxMnB4O2NvbG9yOiMwMGZjMjU7d2hpdGUtc3BhY2U6cHJlLWxpbmV9I21zZy5lcnJ7Y29sb3I6I2ZmOGY4Zn0KI2luZm97Zm9udC1zaXplOjEzcHg7Y29sb3I6I2NjYzttYXJnaW4tdG9wOjEwcHg7ZGlyZWN0aW9uOmx0cjt0ZXh0LWFsaWduOmxlZnQ7d2hpdGUtc3BhY2U6cHJlLXdyYXB9Cjwvc3R5bGU+PC9oZWFkPjxib2R5PjxkaXYgY2xhc3M9ImNhcmQiPgo8aDE+16bXmdeV16gg15zXm9eZ16rXldeRINeR16LXkdeo15nXqiAoQ2xvdWRmbGFyZSwg15fXmdeg150pPC9oMT4KPHRleHRhcmVhIGlkPSJncCIgcm93cz0iMiIgc3R5bGU9IndpZHRoOjEwMCU7Ym94LXNpemluZzpib3JkZXItYm94O2JvcmRlci1yYWRpdXM6MTBweDtwYWRkaW5nOjEwcHg7Zm9udC1zaXplOjE2cHg7YmFja2dyb3VuZDojMTExO2NvbG9yOiNmZmY7Ym9yZGVyOjFweCBzb2xpZCAjNDQ0Ij7XkNeo15nXlCDXntec15og15HXodeS16DXldefINem15nXldeoINem15HXoteV16DXmTwvdGV4dGFyZWE+CjxzZWxlY3QgaWQ9ImdtIiBzdHlsZT0id2lkdGg6MTAwJTttYXJnaW4tdG9wOjhweDtwYWRkaW5nOjEwcHg7Ym9yZGVyLXJhZGl1czoxMHB4O2JhY2tncm91bmQ6IzExMTtjb2xvcjojZmZmO2JvcmRlcjoxcHggc29saWQgIzQ0NCI+PG9wdGlvbiB2YWx1ZT0ia2xlaW4iPkZMVVguMiBrbGVpbiA0Qjwvb3B0aW9uPjxvcHRpb24gdmFsdWU9InNjaG5lbGwiPkZMVVguMSBzY2huZWxsPC9vcHRpb24+PC9zZWxlY3Q+CjxidXR0b24gaWQ9ImdnIj7XpteZ15nXqDwvYnV0dG9uPgo8ZGl2IGNsYXNzPSJib3giIHN0eWxlPSJtYXJnaW4tdG9wOjEycHgiPjxpbWcgaWQ9ImdpIiBhbHQ9IiI+PC9kaXY+CjxkaXYgaWQ9Imdtc2ciIHN0eWxlPSJ0ZXh0LWFsaWduOmNlbnRlcjttYXJnaW4tdG9wOjEwcHg7Y29sb3I6IzAwZmMyNSI+PC9kaXY+PGRpdiBpZD0iZ2luZm8iIHN0eWxlPSJmb250LXNpemU6MTNweDtjb2xvcjojY2NjO2RpcmVjdGlvbjpsdHI7dGV4dC1hbGlnbjpsZWZ0O3doaXRlLXNwYWNlOnByZS13cmFwIj48L2Rpdj4KPC9kaXY+PGRpdiBjbGFzcz0iY2FyZCIgc3R5bGU9Im1hcmdpbi10b3A6MThweCI+CjxoMT7XoteZ16bXldeRINee15fXk9epIChDbG91ZGZsYXJlLCDXl9eZ16DXnSk8L2gxPgo8aW5wdXQgdHlwZT0iZmlsZSIgaWQ9ImYiIGFjY2VwdD0iaW1hZ2UvKiIgaGlkZGVuPgo8bGFiZWwgY2xhc3M9ImRyb3AiIGZvcj0iZiI+15zXl9em15Ug15zXkdeX15nXqNeqINei15nXpteV15E8L2xhYmVsPgo8ZGl2IGNsYXNzPSJncmlkIj48ZGl2PjxkaXYgY2xhc3M9ImJveCI+PGltZyBpZD0iYSIgYWx0PSIiPjwvZGl2PjxwIGNsYXNzPSJjYXAiPteU157Xp9eV16g8L3A+PC9kaXY+CjxkaXY+PGRpdiBjbGFzcz0iYm94Ij48aW1nIGlkPSJiIiBhbHQ9IiI+PC9kaXY+PHAgY2xhc3M9ImNhcCI+15TXoteZ16bXldeRINeU15fXk9epPC9wPjwvZGl2PjwvZGl2Pgo8YnV0dG9uIGlkPSJnbyIgZGlzYWJsZWQ+16bXldeoINei15nXpteV15Eg157Xl9eT16k8L2J1dHRvbj4KPGRpdiBpZD0ibXNnIj48L2Rpdj48ZGl2IGlkPSJpbmZvIj48L2Rpdj48L2Rpdj4KPHNjcmlwdD4KdmFyIGY9ZG9jdW1lbnQuZ2V0RWxlbWVudEJ5SWQoJ2YnKSxnbz1kb2N1bWVudC5nZXRFbGVtZW50QnlJZCgnZ28nKSxtc2c9ZG9jdW1lbnQuZ2V0RWxlbWVudEJ5SWQoJ21zZycpLGluZm89ZG9jdW1lbnQuZ2V0RWxlbWVudEJ5SWQoJ2luZm8nKSxmaWxlPW51bGw7CmZ1bmN0aW9uIHNheSh0LGUpe21zZy50ZXh0Q29udGVudD10O21zZy5jbGFzc05hbWU9ZT8nZXJyJzonJzt9CmZ1bmN0aW9uIHNocmluayhpbWcsbWF4LHR5cGUpe3ZhciBzPU1hdGgubWluKDEsbWF4L01hdGgubWF4KGltZy5uYXR1cmFsV2lkdGgsaW1nLm5hdHVyYWxIZWlnaHQpKTt2YXIgYz1kb2N1bWVudC5jcmVhdGVFbGVtZW50KCdjYW52YXMnKTsKYy53aWR0aD1NYXRoLm1heCgxLE1hdGgucm91bmQoaW1nLm5hdHVyYWxXaWR0aCpzKSk7Yy5oZWlnaHQ9TWF0aC5tYXgoMSxNYXRoLnJvdW5kKGltZy5uYXR1cmFsSGVpZ2h0KnMpKTt2YXIgeD1jLmdldENvbnRleHQoJzJkJyk7CnguZmlsbFN0eWxlPScjZmZmJzt4LmZpbGxSZWN0KDAsMCxjLndpZHRoLGMuaGVpZ2h0KTt4LmRyYXdJbWFnZShpbWcsMCwwLGMud2lkdGgsYy5oZWlnaHQpOwpyZXR1cm4gbmV3IFByb21pc2UoZnVuY3Rpb24ocil7Yy50b0Jsb2IociwnaW1hZ2UvanBlZycsMC45Mik7fSk7fQpmLmFkZEV2ZW50TGlzdGVuZXIoJ2NsaWNrJyxmdW5jdGlvbigpe3RoaXMudmFsdWU9Jyc7fSk7CmYuYWRkRXZlbnRMaXN0ZW5lcignY2hhbmdlJyxmdW5jdGlvbigpe2ZpbGU9Zi5maWxlcyYmZi5maWxlc1swXTtpZighZmlsZSlyZXR1cm47CmRvY3VtZW50LmdldEVsZW1lbnRCeUlkKCdhJykuc3JjPVVSTC5jcmVhdGVPYmplY3RVUkwoZmlsZSk7ZG9jdW1lbnQuZ2V0RWxlbWVudEJ5SWQoJ2InKS5yZW1vdmVBdHRyaWJ1dGUoJ3NyYycpO2dvLmRpc2FibGVkPWZhbHNlO3NheSgnJyk7aW5mby50ZXh0Q29udGVudD0nJzt9KTsKZ28uYWRkRXZlbnRMaXN0ZW5lcignY2xpY2snLGFzeW5jIGZ1bmN0aW9uKCl7aWYoIWZpbGUpcmV0dXJuO2dvLmRpc2FibGVkPXRydWU7c2F5KCfXmdeV16bXqCDXoteZ16bXldeRINeX15PXqeKApicpO3ZhciB0MD1wZXJmb3JtYW5jZS5ub3coKTsKdHJ5e3ZhciBpbWc9ZG9jdW1lbnQuZ2V0RWxlbWVudEJ5SWQoJ2EnKTtpZighaW1nLmNvbXBsZXRlKWF3YWl0IG5ldyBQcm9taXNlKGZ1bmN0aW9uKHIpe2ltZy5vbmxvYWQ9cjt9KTsKdmFyIGZkPW5ldyBGb3JtRGF0YSgpO2ZkLmFwcGVuZCgncmVmJyxhd2FpdCBzaHJpbmsoaW1nLDUxMSksJ3JlZi5qcGcnKTtmZC5hcHBlbmQoJ2JpZycsYXdhaXQgc2hyaW5rKGltZywxMDI0KSwnYmlnLmpwZycpOwp2YXIgcj1hd2FpdCBmZXRjaCgnL2FwaS9yZW1peCcse21ldGhvZDonUE9TVCcsYm9keTpmZH0pO3ZhciBqPWF3YWl0IHIuanNvbigpLmNhdGNoKGZ1bmN0aW9uKCl7cmV0dXJuIHtlcnJvcjon16rXqdeV15HXlCDXnNeQINeq16fXmdeg15QgKCcrci5zdGF0dXMrJyknfTt9KTsKaWYoIXIub2t8fGouZXJyb3Ipe3NheSgn16DXm9ep15w6ICcrKGouZXJyb3J8fHIuc3RhdHVzKSx0cnVlKTtpbmZvLnRleHRDb250ZW50PUpTT04uc3RyaW5naWZ5KGoucGxhbnx8e30sbnVsbCwxKTtyZXR1cm47fQpkb2N1bWVudC5nZXRFbGVtZW50QnlJZCgnYicpLnNyYz1qLmltYWdlO3ZhciBzPSgocGVyZm9ybWFuY2Uubm93KCktdDApLzEwMDApLnRvRml4ZWQoMSk7CnNheSgn157Xldeb158g15EtJytzKycg16nXoNeZ15XXqiAo16DXmdeq15XXlyAnKyhqLm1zLmFuYWx5emUvMTAwMCkudG9GaXhlZCgxKSsnLCDXpteZ15XXqCAnKyhqLm1zLmdlbmVyYXRlLzEwMDApLnRvRml4ZWQoMSkrJylcbteQ16TXqdeoINec15zXl9eV16Ug16nXldeRINec15LXqNeh15Qg15DXl9eo16onKTsKaW5mby50ZXh0Q29udGVudD1KU09OLnN0cmluZ2lmeShqLnBsYW4sbnVsbCwxKTsKfWNhdGNoKGUpe3NheSgn16nXkteZ15DXlDogJytlLm1lc3NhZ2UsdHJ1ZSk7fWZpbmFsbHl7Z28uZGlzYWJsZWQ9ZmFsc2U7fX0pOwoKdmFyIGdnPWRvY3VtZW50LmdldEVsZW1lbnRCeUlkKCdnZycpLGdtc2c9ZG9jdW1lbnQuZ2V0RWxlbWVudEJ5SWQoJ2dtc2cnKTsKZ2cuYWRkRXZlbnRMaXN0ZW5lcignY2xpY2snLGFzeW5jIGZ1bmN0aW9uKCl7Z2cuZGlzYWJsZWQ9dHJ1ZTtnbXNnLnN0eWxlLmNvbG9yPScjMDBmYzI1JztnbXNnLnRleHRDb250ZW50PSfXntem15nXmdeo4oCmJzt2YXIgdDA9cGVyZm9ybWFuY2Uubm93KCk7CnRyeXt2YXIgcj1hd2FpdCBmZXRjaCgnL2FwaS9nZW5lcmF0ZScse21ldGhvZDonUE9TVCcsaGVhZGVyczp7J0NvbnRlbnQtVHlwZSc6J2FwcGxpY2F0aW9uL2pzb24nfSxib2R5OkpTT04uc3RyaW5naWZ5KHtwcm9tcHQ6ZG9jdW1lbnQuZ2V0RWxlbWVudEJ5SWQoJ2dwJykudmFsdWUsbW9kZWw6ZG9jdW1lbnQuZ2V0RWxlbWVudEJ5SWQoJ2dtJykudmFsdWV9KX0pOwp2YXIgaj1hd2FpdCByLmpzb24oKS5jYXRjaChmdW5jdGlvbigpe3JldHVybiB7ZXJyb3I6J9eq16nXldeR15Qg15zXkCDXqten15nXoNeUICgnK3Iuc3RhdHVzKycpJ307fSk7CmlmKCFyLm9rfHxqLmVycm9yKXtnbXNnLnN0eWxlLmNvbG9yPScjZmY4ZjhmJztnbXNnLnRleHRDb250ZW50PSfXoNeb16nXnDogJysoai5lcnJvcnx8ci5zdGF0dXMpO3JldHVybjt9CmRvY3VtZW50LmdldEVsZW1lbnRCeUlkKCdnaScpLnNyYz1qLmltYWdlO2dtc2cudGV4dENvbnRlbnQ9J9ee15XXm9efINeRLScrKChwZXJmb3JtYW5jZS5ub3coKS10MCkvMTAwMCkudG9GaXhlZCgxKSsnINep16DXmdeV16ogKNeq16jXkteV150gJysoai5tcy50cmFuc2xhdGUvMTAwMCkudG9GaXhlZCgxKSsnLCDXpteZ15XXqCAnKyhqLm1zLmdlbmVyYXRlLzEwMDApLnRvRml4ZWQoMSkrJyknOwpkb2N1bWVudC5nZXRFbGVtZW50QnlJZCgnZ2luZm8nKS50ZXh0Q29udGVudD1qLmVuZ2xpc2grJ1xuWycrai5tb2RlbCsnXSc7Cn1jYXRjaChlKXtnbXNnLnN0eWxlLmNvbG9yPScjZmY4ZjhmJztnbXNnLnRleHRDb250ZW50PSfXqdeS15nXkNeUOiAnK2UubWVzc2FnZTt9ZmluYWxseXtnZy5kaXNhYmxlZD1mYWxzZTt9fSk7Cjwvc2NyaXB0PjwvYm9keT48L2h0bWw+Cg=="), c => c.charCodeAt(0)));
 
 const ALLOWED = [
   "https://elronprint.co.il",
   "https://www.elronprint.co.il",
+  "https://mxgb4q-em.myshopify.com",
 ];
+const VISION = ["@cf/meta/llama-4-scout-17b-16e-instruct", "@cf/google/gemma-3-12b-it"];
+const PAINT = "@cf/black-forest-labs/flux-2-klein-4b";
+const SCHNELL = "@cf/black-forest-labs/flux-1-schnell";
+const TEXT_LLM = "@cf/meta/llama-3.3-70b-instruct-fp8-fast";
+const GEN_W = 1024, GEN_H = 1024;
+const TR_SYS = `You turn a short Hebrew (or English) request for a T-shirt illustration into one English image prompt.
+Describe only the artwork: the subject, its look, pose and the drawing style the user asked for (keep their style words; if none, use "bold colourful illustration").
+Never include any words, letters, slogans or text to be written in the picture.
+Answer with the English prompt only, one line, at most 60 words.`;
+const BG_W = 816, BG_H = 1024; // 4:5
+const BG_SYS = `You turn a short Hebrew (or English) description of a picture background into one English image prompt.
+Describe a full-frame scene or texture that fills the whole picture, keep the user's style words, and say "soft, with calm empty space in the centre for a greeting text".
+Never include any words, letters or text to be written in the picture.
+Answer with the English prompt only, one line, at most 60 words.`;
+const BG_SUFFIX = ", full-frame background, high quality, no text, no letters, no words, no watermark";
+const GEN_SUFFIX = ", T-shirt print artwork, single centred subject with wide empty margins, plain pure white background, no text, no letters, no words, no t-shirt, no mockup, no frame, no backdrop shape";
+const W = 880, H = 1056; // יחס 4500x5400, מתחת למגה-פיקסל אחד
 
-function allowOrigin(origin) {
-  if (!origin) return null;
-  if (ALLOWED.includes(origin)) return origin;
-  try {
-    const host = new URL(origin).hostname;
-    if (host.endsWith(".myshopify.com") || host.endsWith(".shopifypreview.com")) return origin;
-  } catch {}
-  return null;
+const SYS = `You plan a "same design, different cast" remix of a printed T-shirt graphic.
+Look only at the printed artwork (ignore any person wearing it, the garment, the room).
+Return ONLY a JSON object with these keys:
+"subject": the main character(s) of the artwork, short and concrete (e.g. "a smiling bubble tea cup, a croissant and an ice cream cone with cartoon faces").
+"new_subject": a DIFFERENT individual of the SAME category, same count, same size, same pose and same position. A woman stays a woman of the same age and build with a different face and hair; a man stays a man; an animal becomes a different animal of similar size; a food or object character becomes a different food or object character. Never turn a human into an animal. Never the same thing with a new adjective.
+"text": every piece of lettering in the artwork, exactly as written, lines separated by " / ". Empty string if none.
+"text_is_hebrew": true if any of the lettering is Hebrew.
+"new_text": new English wording with the same intent and roughly the same length and line count, lines separated by " / ". Empty string if "text" is empty or Hebrew.
+"style": one short phrase naming the rendering style (e.g. "flat two-colour vector print", "semi-realistic painted illustration").`;
+
+function cors(origin) {
+  return {
+    "Access-Control-Allow-Origin": origin,
+    "Access-Control-Allow-Methods": "POST, OPTIONS",
+    "Access-Control-Allow-Headers": "Content-Type",
+    "Access-Control-Max-Age": "86400",
+    "Vary": "Origin",
+  };
 }
+function json(obj, status, h) {
+  return new Response(JSON.stringify(obj), { status: status || 200, headers: { ...h, "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" } });
+}
+function b64(bytes) {
+  const u = new Uint8Array(bytes); let s = "";
+  for (let i = 0; u.length > i; i += 0x8000) s += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000));
+  return btoa(s);
+}
+function dataUrl(b) {
+  const t = b.startsWith("iVBOR") ? "image/png" : b.startsWith("UklGR") ? "image/webp" : "image/jpeg";
+  return "data:" + t + ";base64," + b;
+}
+function parsePlan(out) {
+  let r = out && (out.response !== undefined ? out.response : out);
+  if (r && typeof r === "object") return r;
+  r = String(r || "");
+  const a = r.indexOf("{"), b = r.lastIndexOf("}");
+  if (0 > a || a >= b) throw new Error("no JSON in vision answer: " + r.slice(0, 200));
+  return JSON.parse(r.slice(a, b + 1));
+}
+function clean(s, n) { return String(s || "").replace(/["\\]/g, "'").replace(/\s+/g, " ").trim().slice(0, n || 300); }
 
-function cors(req, res) {
-  const origin = allowOrigin(req.headers.origin);
-  if (origin) {
-    res.setHeader("Access-Control-Allow-Origin", origin);
-    res.setHeader("Vary", "Origin");
+async function plan(env, bigBytes, type) {
+  const url = "data:" + type + ";base64," + b64(bigBytes);
+  let lastErr;
+  for (const model of VISION) {
+    try {
+      const out = await env.AI.run(model, {
+        messages: [
+          { role: "system", content: SYS },
+          { role: "user", content: [
+            { type: "text", text: "Plan the remix of this T-shirt artwork. JSON only." },
+            { type: "image_url", image_url: { url } },
+          ] },
+        ],
+        max_tokens: 500, temperature: 0.8,
+      });
+      const p = parsePlan(out);
+      p.model = model;
+      return p;
+    } catch (e) { lastErr = e; }
   }
-  res.setHeader("Access-Control-Allow-Methods", "POST, OPTIONS");
-  res.setHeader("Access-Control-Allow-Headers", "Content-Type, x-epai-token");
+  throw lastErr || new Error("vision failed");
 }
 
-function hasHebrew(text) {
-  return /[\u0590-\u05FF]/.test(text);
+function paintPrompt(p) {
+  const parts = [
+    "Recreate the T-shirt graphic shown in image 0 as a new print design.",
+    "Keep exactly the same layout, composition, proportions, art style, rendering technique, line work, colour palette and typography style as image 0.",
+  ];
+  if (p.subject && p.new_subject) parts.push(`Change only the character: replace ${clean(p.subject)} with ${clean(p.new_subject)}, same size, same pose, same position.`);
+  if (p.text && p.text_is_hebrew) parts.push("Remove all lettering and leave its area empty; draw no letters at all.");
+  else if (p.text && p.new_text) parts.push(`Replace the lettering "${clean(p.text, 160)}" with "${clean(p.new_text, 160)}", spelled exactly, same font style, same size and same place.`);
+  else parts.push("Draw no lettering at all.");
+  parts.push("Flat artwork only, centred on a plain pure white background with wide empty margins. No t-shirt, no fabric, no person, no mockup, no frame, no backdrop shape.");
+  return parts.join(" ");
 }
 
-/* 2026-11-15: מעבר לחינם. התרגום עובר קודם ל-Gemini (GEMINI_API_KEY, מסלול
-   חינמי), והתמונה נוצרת ב-Cloudflare Workers AI (flux-1-schnell, מכסה יומית
-   חינמית, CF_API_TOKEN). fal נשאר כגיבוי בלבד: אם השירות החינמי נכשל ויש
-   יתרה ב-fal, הוא יענה כמו קודם. */
-const TRANSLATE_SYSTEM =
-  "You convert a Hebrew description of a t-shirt graphic into a short English image-generation prompt. " +
-  "Output ONLY the English prompt - no quotes, no explanation, no preamble. " +
-  "Keep it under 40 words. Preserve every concrete subject, object, colour and style the user named. " +
-  "Do not invent a different subject. Do not add text or lettering to the image.";
+async function paint(env, refBytes, type, prompt) {
+  const form = new FormData();
+  form.append("prompt", prompt);
+  form.append("width", String(W));
+  form.append("height", String(H));
+  form.append("input_image_0", new Blob([refBytes], { type }), "ref.jpg");
+  const r = new Response(form);
+  const out = await env.AI.run(PAINT, { multipart: { body: r.body, contentType: r.headers.get("content-type") } });
+  if (!out || !out.image) throw new Error("no image from model");
+  return out.image; // base64
+}
 
-async function translateWithGemini(text) {
-  if (!process.env.GEMINI_API_KEY) throw new Error("no GEMINI_API_KEY");
-  const models = [process.env.GEMINI_TEXT_MODEL || "gemini-3.5-flash-lite", "gemini-3.8-flash"];
-  let last = "no model";
-  for (const model of models) {
-    const r = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "x-goog-api-key": process.env.GEMINI_API_KEY },
-        body: JSON.stringify({
-          systemInstruction: { parts: [{ text: TRANSLATE_SYSTEM }] },
-          contents: [{ role: "user", parts: [{ text }] }],
-          generationConfig: { temperature: 0.2, maxOutputTokens: 1024 },
-        }),
+async function translate(env, text, sys) {
+  const out = await env.AI.run(TEXT_LLM, { messages: [{ role: "system", content: sys || TR_SYS }, { role: "user", content: text }], max_tokens: 160, temperature: 0.3 });
+  const r = String((out && out.response) || "").replace(/[\r\n]+/g, " ").replace(/^["']|["']$/g, "").trim();
+  if (!r) throw new Error("empty translation");
+  return r.slice(0, 500);
+}
+
+async function generate(env, english, model, size, suffix) {
+  const prompt = english + (suffix || GEN_SUFFIX);
+  const w = (size && size[0]) || GEN_W, h = (size && size[1]) || GEN_H;
+  if (model === "schnell") {
+    const out = await env.AI.run(SCHNELL, { prompt, steps: 4 });
+    if (!out || !out.image) throw new Error("no image from model");
+    return { b64: out.image, model: SCHNELL };
+  }
+  const form = new FormData();
+  form.append("prompt", prompt);
+  form.append("width", String(w));
+  form.append("height", String(h));
+  const r = new Response(form);
+  const out = await env.AI.run(PAINT, { multipart: { body: r.body, contentType: r.headers.get("content-type") } });
+  if (!out || !out.image) throw new Error("no image from model");
+  return { b64: out.image, model: PAINT };
+}
+
+export default {
+  async fetch(request, env) {
+    const url = new URL(request.url);
+
+    if (url.pathname === "/api/generate") {
+      const origin = request.headers.get("Origin") || "";
+      const ok = ALLOWED.includes(origin) || origin === url.origin;
+      if (!ok) return new Response("forbidden", { status: 403 });
+      const h = cors(origin);
+      if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: h });
+      if (request.method !== "POST") return new Response("method not allowed", { status: 405, headers: h });
+      if (!env.AI) return json({ error: "חסר חיבור Workers AI בשם AI" }, 500, h);
+      let body = {};
+      try { body = await request.json(); } catch (e) {}
+      const text = String(body.prompt || "").trim().slice(0, 300);
+      if (!text) return json({ error: "כתבו מה לצייר" }, 400, h);
+      const t0 = Date.now(); let english;
+      try { english = await translate(env, text); }
+      catch (e) { return json({ error: "התרגום נכשל: " + String(e && e.message || e).slice(0, 300) }, 502, h); }
+      const t1 = Date.now(); let g;
+      try { g = await generate(env, english, body.model === "schnell" ? "schnell" : "klein"); }
+      catch (e) { return json({ error: "הציור נכשל: " + String(e && e.message || e).slice(0, 300), english }, 502, h); }
+      const t2 = Date.now();
+      return json({ image: dataUrl(g.b64), english, model: g.model, ms: { translate: t1 - t0, generate: t2 - t1 } }, 200, h);
+    }
+
+    if (url.pathname === "/api/background") {
+      const origin = request.headers.get("Origin") || "";
+      const ok = ALLOWED.includes(origin) || origin === url.origin;
+      if (!ok) return new Response("forbidden", { status: 403 });
+      const h = cors(origin);
+      if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: h });
+      if (request.method !== "POST") return new Response("method not allowed", { status: 405, headers: h });
+      if (!env.AI) return json({ error: "חסר חיבור Workers AI בשם AI" }, 500, h);
+      let body = {};
+      try { body = await request.json(); } catch (e) {}
+      const text = String(body.prompt || "").trim().slice(0, 400);
+      if (3 > text.length) return json({ error: "כתבו תיאור קודם" }, 400, h);
+      const count = Math.max(1, Math.min(4, parseInt(body.count, 10) || 1));
+      const t0 = Date.now(); let english;
+      try { english = await translate(env, text, BG_SYS); }
+      catch (e) { return json({ error: "התרגום נכשל: " + String(e && e.message || e).slice(0, 300) }, 502, h); }
+      const images = []; let lastErr = "";
+      for (let i = 0; count > i; i++) {
+        try { const g = await generate(env, english, "klein", [BG_W, BG_H], BG_SUFFIX); images.push(dataUrl(g.b64)); }
+        catch (e) { lastErr = String(e && e.message || e).slice(0, 300); break; }
       }
-    );
-    const raw = await r.text();
-    if (!r.ok) { last = `gemini ${model} ${r.status} ${raw.slice(0, 200)}`; continue; }
-    let d = null;
-    try { d = JSON.parse(raw); } catch (_) {}
-    const out = (d?.candidates?.[0]?.content?.parts || [])
-      .map((p) => (typeof p?.text === "string" ? p.text : "")).join("").trim().replace(/^["']|["']$/g, "");
-    if (out && !hasHebrew(out)) return out;
-    last = `gemini ${model} returned no usable english`;
-  }
-  throw new Error(last);
-}
-
-const CF_ACCOUNT_ID = process.env.CF_ACCOUNT_ID || "5633e768dfc1afc72319ed31d87b6e7c";
-const CF_IMAGE_MODEL = process.env.CF_IMAGE_MODEL || "@cf/black-forest-labs/flux-1-schnell";
-
-/* מחזיר כתובת של התמונה בקלאודינרי, או null אם Cloudflare לא ענה
-   (אין מפתח, המכסה היומית נגמרה, תקלה) — ואז הקורא עובר ל-fal. */
-async function generateWithCloudflare(fullPrompt) {
-  if (!process.env.CF_API_TOKEN) { console.error("[generate] CF_API_TOKEN missing"); return null; }
-  let r, raw;
-  try {
-    r = await fetch(
-      `https://api.cloudflare.com/client/v4/accounts/${CF_ACCOUNT_ID}/ai/run/${CF_IMAGE_MODEL}`,
-      {
-        method: "POST",
-        headers: { Authorization: `Bearer ${process.env.CF_API_TOKEN}`, "Content-Type": "application/json" },
-        body: JSON.stringify({ prompt: fullPrompt.slice(0, 2000), steps: 8 }),
-      }
-    );
-    raw = await r.text();
-  } catch (e) {
-    console.error("[generate] cloudflare fetch threw:", e.message);
-    return null;
-  }
-  if (!r.ok) {
-    console.error("[generate] cloudflare failed:", r.status, raw.slice(0, 300));
-    return null;
-  }
-  let d = null;
-  try { d = JSON.parse(raw); } catch (_) {}
-  const b64 = d?.result?.image;
-  if (typeof b64 !== "string" || b64.length < 1000) {
-    console.error("[generate] cloudflare returned no image:", raw.slice(0, 300));
-    return null;
-  }
-  try {
-    return await uploadCloudinary(Buffer.from(b64, "base64"), "generated.jpg");
-  } catch (e) {
-    console.error("[generate] cloudinary upload failed:", e.message);
-    return null;
-  }
-}
-
-// ניסיון 1 — LLM דרך fal. אמין משרת, ומחזיר תיאור ויזואלי ולא תרגום מילולי.
-async function translateWithLLM(text) {
-  const r = await fetch("https://fal.run/fal-ai/any-llm", {
-    method: "POST",
-    headers: {
-      "Authorization": `Key ${process.env.FAL_KEY}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({
-      model: "google/gemini-flash-1.5",
-      system_prompt:
-        "You convert a Hebrew description of a t-shirt graphic into a short English image-generation prompt. " +
-        "Output ONLY the English prompt - no quotes, no explanation, no preamble. " +
-        "Keep it under 40 words. Preserve every concrete subject, object, colour and style the user named. " +
-        "Do not invent a different subject. Do not add text or lettering to the image.",
-      prompt: text,
-    }),
-  });
-
-  if (!r.ok) throw new Error(`fal llm ${r.status}`);
-  const data = await r.json();
-  const out = (data?.output || data?.response || "").trim();
-  if (!out || hasHebrew(out)) throw new Error("llm returned no usable english");
-  return out;
-}
-
-// ניסיון 2 — גוגל. נשאר כגיבוי, אבל כבר לא הדרך היחידה.
-async function translateWithGoogle(text) {
-  const url =
-    "https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=en&dt=t&q=" +
-    encodeURIComponent(text);
-  const r = await fetch(url, { headers: { "User-Agent": "Mozilla/5.0" } });
-  if (!r.ok) throw new Error(`google ${r.status}`);
-
-  const raw = await r.text();
-  let data;
-  try {
-    data = JSON.parse(raw);
-  } catch {
-    // גוגל החזיר HTML (חסימה / CAPTCHA) ולא JSON
-    throw new Error("google returned non-json");
-  }
-
-  const translated = (data && data[0] ? data[0] : [])
-    .map((seg) => (seg && seg[0]) || "")
-    .join("")
-    .trim();
-
-  if (!translated || hasHebrew(translated)) throw new Error("google returned no usable english");
-  return translated;
-}
-
-async function toEnglishPrompt(text) {
-  if (!hasHebrew(text)) return { prompt: text, via: "none" };
-
-  try {
-    return { prompt: await translateWithGemini(text), via: "gemini" };
-  } catch (e) {
-    console.error("translate via gemini failed:", e.message);
-  }
-
-  try {
-    return { prompt: await translateWithLLM(text), via: "llm" };
-  } catch (e) {
-    console.error("translate via fal llm failed:", e.message);
-  }
-
-  try {
-    return { prompt: await translateWithGoogle(text), via: "google" };
-  } catch (e) {
-    console.error("translate via google failed:", e.message);
-  }
-
-  // חשוב: לא ממשיכים עם עברית. FLUX יתעלם ממנה ויחזיר איור אקראי,
-  // וזו בדיוק התקלה שהגרסה הזו באה לתקן.
-  return { prompt: null, via: "failed" };
-}
-
-export default async function handler(req, res) {
-  cors(req, res);
-  if (req.method === "OPTIONS") return res.status(204).end();
-  if (req.method !== "POST") return res.status(405).json({ error: "Method not allowed" });
-
-  const retryAfter = checkRateLimit(req);
-  if (retryAfter !== null) {
-    res.setHeader("Retry-After", String(retryAfter));
-    return res.status(429).json({ error: "Too many requests", retryAfter });
-  }
-
-  const body = req.body || {};
-  const { prompt } = body;
-  if (!prompt || typeof prompt !== "string" || prompt.length > 1000) {
-    return res.status(400).json({ error: "Invalid prompt" });
-  }
-
-  /* 2026-08-30: הכלי עבר לחיוב. כל קריאה דורשת התחברות, אבל קרדיט נגבה פעם אחת
-     לכל שימוש בכלי, ולא לכל פעולה פנימית. כלי שקורא לכאן כשלב ביניים בתוך
-     תהליך אחר שולח step:"inner" — אז מאמתים אותו אבל לא מחייבים פעמיים. */
-  let acct;
-  try {
-    acct = await gate(req, body);
-  } catch (e) {
-    console.error("[generate] account check failed:", e.message);
-    return res.status(503).json({ error: "לא הצלחנו לאמת את החשבון. נסו שוב." });
-  }
-  if (acct.deny) return res.status(acct.deny.status).json(acct.deny.body);
-  const chargeable = String(body.step || "") !== "inner";
-
-  const { prompt: englishPrompt, via } = await toEnglishPrompt(prompt);
-
-  if (!englishPrompt) {
-    return res.status(502).json({
-      error: "התרגום מעברית נכשל. נסו לכתוב את התיאור באנגלית.",
-    });
-  }
-
-
-
-
-  const STYLE = "rich modern cartoon illustration, soft shading with highlights and dynamic lighting, bold clean linework, vibrant colors, high detail, isolated subject, t-shirt print artwork";
-
-  try {
-    let imageUrl = await generateWithCloudflare(`${englishPrompt}, ${STYLE}, plain white background`);
-    const engine = imageUrl ? "cloudflare" : "fal";
-
-    if (!imageUrl) {
-    const r = await fetch("https://fal.run/fal-ai/flux/dev", {
-      method: "POST",
-      headers: {
-        "Authorization": `Key ${process.env.FAL_KEY}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        prompt: `${englishPrompt}, ${STYLE}`,
-        image_size: { width: 1152, height: 1536 },
-        num_inference_steps: 28,
-        guidance_scale: 3.5,
-        output_format: "png",
-        enable_safety_checker: true,
-      }),
-    });
-
-    if (!r.ok) {
-      const t = await r.text();
-      console.error("fal generate failed:", r.status, t);
-      return res.status(502).json({ error: "Generation failed" });
+      if (!images.length) return json({ error: "היצירה נכשלה: " + lastErr, english }, 502, h);
+      return json({ images, english, asked: count, made: images.length, error_after: lastErr || undefined, seconds: Math.round((Date.now() - t0) / 100) / 10 }, 200, h);
     }
 
-    const data = await r.json();
-    imageUrl = data?.images?.[0]?.url;
-    if (!imageUrl) return res.status(502).json({ error: "No image returned" });
+    if (url.pathname === "/api/remix") {
+      const origin = request.headers.get("Origin") || "";
+      const ok = ALLOWED.includes(origin) || origin === url.origin;
+      if (!ok) return new Response("forbidden", { status: 403 });
+      const h = cors(origin);
+      if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: h });
+      if (request.method !== "POST") return new Response("method not allowed", { status: 405, headers: h });
+      if (!env.AI) return json({ error: "חסר חיבור Workers AI בשם AI" }, 500, h);
+
+      let fd;
+      try { fd = await request.formData(); } catch (e) { return json({ error: "צריך קובץ תמונה" }, 400, h); }
+      const ref = fd.get("ref"), big = fd.get("big") || ref;
+      if (!ref || typeof ref === "string") return json({ error: "צריך קובץ תמונה" }, 400, h);
+      if (ref.size > 2 * 1024 * 1024 || big.size > 6 * 1024 * 1024) return json({ error: "התמונה גדולה מדי" }, 400, h);
+      const refBytes = await ref.arrayBuffer(), bigBytes = await big.arrayBuffer();
+      const type = ref.type && ref.type.startsWith("image/") ? ref.type : "image/jpeg";
+
+      const t0 = Date.now(); let p;
+      try { p = await plan(env, bigBytes, big.type || type); }
+      catch (e) { return json({ error: "שלב הניתוח נכשל: " + String(e && e.message || e).slice(0, 300) }, 502, h); }
+      const t1 = Date.now();
+      const prompt = paintPrompt(p);
+      let img;
+      try { img = await paint(env, refBytes, type, prompt); }
+      catch (e) { return json({ error: "שלב הציור נכשל: " + String(e && e.message || e).slice(0, 300), plan: p }, 502, h); }
+      const t2 = Date.now();
+      return json({ image: dataUrl(img), plan: { ...p, prompt }, ms: { analyze: t1 - t0, generate: t2 - t1 } }, 200, h);
     }
 
-    /* קובץ הדפסה 4500x5400 — נוצר רק אם הלקוח ביקש print:true.
-       כישלון כאן לא מפיל את התשובה: הלקוח עדיין מקבל את התמונה השקופה. */
-    let printUrl = null;
-    if (body.print === true) {
-      try { printUrl = await makePrintFile(imageUrl); }
-      catch (e) { console.error("[generate] print file failed:", e.message); }
+    if (url.pathname === "/") {
+      return new Response(PAGE, { headers: { "Content-Type": "text/html; charset=utf-8" } });
     }
-    // promptUsed נשלח חזרה כדי שתקלות תרגום יהיו גלויות ולא שקטות
-    const left = chargeable ? await settle(acct.student, acct.quota, acct.owner)
-      : { freeLeft: acct.quota.freeLeft, credits: acct.quota.credits };
-    return res.status(200).json({
-      imageUrl, printUrl, promptUsed: englishPrompt, translatedVia: via, engine,
-      freeLeft: left.freeLeft, credits: left.credits, owner: !!acct.owner,
-    });
-  } catch (err) {
-    console.error(err);
-    return res.status(502).json({ error: "Generation failed" });
-  }
-}
+    return new Response("not found", { status: 404 });
+  },
+};
