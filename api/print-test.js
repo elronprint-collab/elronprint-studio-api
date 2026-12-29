@@ -41,8 +41,8 @@ function recentFails(ip) {
 }
 
 async function pf(path, method, body) {
-  const token = String(process.env.PRINTIFY_TOKEN || "").trim();
-  if (!token) return { status: 0, data: { error: "אין PRINTIFY_TOKEN בשרת" } };
+  const token = String(process.env.PRINTIFY_TEST_TOKEN || "").trim();   // מפתח נפרד לבדיקה. לא PRINTIFY_TOKEN של המשלוחים
+  if (!token) return { status: 0, data: { error: "אין PRINTIFY_TEST_TOKEN בשרת" } };
   const r = await fetch(API + path, {
     method: method || "GET",
     headers: { Authorization: "Bearer " + token, "User-Agent": "NodeJS", "Content-Type": "application/json" },
