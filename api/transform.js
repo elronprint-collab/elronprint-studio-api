@@ -1,6 +1,7 @@
 import crypto from "crypto";
 import { checkRateLimit } from "./_ratelimit.js";
 import { gate, settle } from "./_account.js";
+import { handleApprove, approvePage } from "./_approve.js";
 // api/transform.js — עריכת תמונה לפי הוראה (FLUX.1 Kontext)
 // הלקוח מעלה תמונה + הוראה בעברית ("תהפכו את הלוגו לסגנון גרפיטי")
 
@@ -53,6 +54,9 @@ export default async function handler(req, res) {
   /* גודלי הדפסה מ-Printify (קריאה בלבד, קוד מנהל). יושב כאן כי מכסת 12 הפונקציות מלאה. */
   if (req.method === "GET" && /[?&]job=sizes(&|$)/.test(String(req.url || ""))) return sizesPage(res);
   if (req.method === "POST" && req.body && req.body.action === "sizes") return handleSizes(res, req.body);
+  /* אישור עיצוב לפני ייצור — api/_approve.js */
+  if (req.method === "GET" && /[?&]job=approve(&|$)/.test(String(req.url || ""))) return approvePage(res);
+  if (req.method === "POST" && req.body && /^approve-/.test(String(req.body.action || ""))) return handleApprove(req, res, req.body);
   if (req.method !== "POST") return res.status(405).json({ error: "Method not allowed" });
 
   const retryAfter = checkRateLimit(req);
