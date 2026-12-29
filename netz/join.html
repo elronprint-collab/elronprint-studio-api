@@ -3,10 +3,10 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>הצטרפו לבודקי התראת נת"צ</title>
-<meta name="description" content="אפליקציה שמתריעה בקול לפני נתיב תחבורה ציבורית. מחפשים נהגי אנדרואיד לבדיקה – הצטרפו בחינם.">
-<meta property="og:title" content="מחפשים נהגים לבדיקת התראת נת&quot;צ – חינם">
-<meta property="og:description" content="התראה קולית לפני נתיב תחבורה ציבורית, לפי המאגר הרשמי של משרד התחבורה. הצטרפו כבודקים באנדרואיד.">
+<title>ההרשמה לבדיקת התראת נת"צ הסתיימה</title>
+<meta name="description" content="ההרשמה לבדיקה של התראת נת&quot;צ הסתיימה. תודה לכל מי שהצטרף.">
+<meta property="og:title" content="ההרשמה לבדיקת התראת נת&quot;צ הסתיימה">
+<meta property="og:description" content="תודה לכל מי שהצטרף לבדיקה.">
 <style>
   body{margin:0;background:#fff;color:#222;font-family:system-ui,-apple-system,sans-serif;line-height:1.6}
   header{background:#D32F2F;color:#FFC928;text-align:center;padding:28px 16px 22px}
@@ -26,8 +26,8 @@
 <body>
 <header>
   <div class="logo">התראת<br>נת"צ</div>
-  <h1>מחפשים נהגים לבדיקה</h1>
-  <p>חינם · אנדרואיד בלבד</p>
+  <h1>ההרשמה לבדיקה הסתיימה</h1>
+  <p>תודה לכל מי שהצטרף</p>
 </header>
 <main>
   <ul class="feat">
@@ -37,37 +37,7 @@
     <li>🧭 ניווט מובנה</li>
   </ul>
 
-  <div class="step"><b>1. השאירו את המייל של Google שבטלפון</b>זה המייל שאיתו אתם נכנסים לחנות Play (בדרך כלל @gmail.com). נוסיף אתכם לרשימת הבודקים ונעדכן כשאפשר להמשיך.
-    <form id="jf" style="margin-top:10px">
-      <input id="je" type="email" dir="ltr" required placeholder="name@gmail.com" style="width:100%;box-sizing:border-box;padding:13px;font-size:16px;border:1px solid #ccc;border-radius:10px">
-      <label style="display:flex;gap:8px;align-items:flex-start;margin-top:10px;font-size:14px;color:#444"><input id="jc" type="checkbox" required style="margin-top:4px">אני מסכים/ה שהמייל ישמש רק כדי לצרף אותי לבדיקה ולעדכן אותי עליה.</label>
-      <button class="btn" type="submit" style="width:100%;border:0;cursor:pointer">אני רוצה להיות בודק/ת</button>
-      <div id="jm" style="margin-top:8px;font-weight:700"></div>
-    </form></div>
-
-  <div class="step"><b>2. אחרי שנוסיף אתכם: אשרו שאתם בודקים</b>בדרך כלל תוך יום. באותו חשבון, לוחצים "להצטרפות כבודק".
-    <a class="btn alt" href="https://play.google.com/apps/testing/com.elronprint.netz" target="_blank" rel="noopener">אישור בדיקה ב-Google Play</a></div>
-
-  <div class="step"><b>3. מתקינים ונוסעים</b>מתקינים את "התראת נת"צ" מהחנות, נרשמים עם המייל ומקבלים 30 ימי ניסיון חינם.
-    <a class="btn" href="https://play.google.com/store/apps/details?id=com.elronprint.netz" target="_blank" rel="noopener">לאפליקציה בחנות</a></div>
-
-  <p class="note">בקשה קטנה: פתחו את האפליקציה כמעט כל יום ולחצו "התחל נסיעה" כשאתם נוהגים, ואל תצאו מהבדיקה ב-14 הימים הראשונים. יש שאלה או תקלה? <a href="mailto:elronprint@gmail.com">elronprint@gmail.com</a> · <a href="privacy.html">מדיניות פרטיות</a></p>
+  <p class="note">יש שאלה או תקלה? <a href="mailto:elronprint@gmail.com">elronprint@gmail.com</a> · <a href="privacy.html">מדיניות פרטיות</a></p>
 </main>
-<script>
-(function(){
-  var f=document.getElementById("jf"),e=document.getElementById("je"),c=document.getElementById("jc"),m=document.getElementById("jm");
-  f.onsubmit=function(ev){ev.preventDefault();
-    var v=e.value.trim().toLowerCase();
-    if(!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v)){m.style.color="#c00";m.textContent="כתובת המייל לא תקינה.";return}
-    if(!c.checked){m.style.color="#c00";m.textContent="צריך לסמן את ההסכמה.";return}
-    m.style.color="#555";m.textContent="שולח…";
-    fetch("/api/auth",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"testerJoin",email:v})})
-    .then(function(r){return r.json().then(function(j){return{s:r.status,j:j}})})
-    .then(function(r){if(r.s===200){m.style.color="#1a7f37";m.textContent="תודה! קיבלנו. נעדכן אותך כשנוסיף אותך לבדיקה.";f.querySelector("button").disabled=true}
-      else{m.style.color="#c00";m.textContent=(r.j&&r.j.error)||"משהו השתבש. נסו שוב."}})
-    .catch(function(){m.style.color="#c00";m.textContent="אין חיבור. נסו שוב."});
-  };
-})();
-</script>
 </body>
 </html>
