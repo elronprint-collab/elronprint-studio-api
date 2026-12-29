@@ -15,6 +15,7 @@
 <input id="bad-c" dir="ltr" maxlength="6" placeholder="קוד" style="display:none;width:100%;padding:12px;margin-top:8px;border-radius:9px;border:1px solid #444;background:#111;color:#fff;box-sizing:border-box">
 <button id="bad-b" style="width:100%;padding:12px;margin-top:8px;border:0;border-radius:9px;background:#1db954;color:#fff;font-weight:700;font-size:16px">שלח קוד</button>
 </div>
+<div id="bad-who" style="display:none;align-items:center;gap:10px;background:#1c1c1c;border-radius:10px;padding:10px 12px;margin-bottom:12px"><span style="flex:1;word-break:break-all">מחובר כ־<b id="bad-who-m" dir="ltr"></b></span><button id="bad-out" type="button" style="border:0;background:none;color:#aaa;text-decoration:underline;font:inherit;font-size:14px;padding:6px">התנתקות</button></div>
 <div id="bad-msg" style="text-align:center;color:#aaa;margin:8px 0"></div>
 <div id="bad-stats" style="display:flex;gap:8px;margin-bottom:12px"></div>
 <div id="bad-list"></div>
@@ -29,12 +30,14 @@ function call(b){return fetch(A,{method:"POST",headers:{"Content-Type":"applicat
 function tk(){try{return localStorage.getItem(K)||""}catch(e){return ""}}
 function msg(t){$("bad-msg").textContent=t||""}
 function box(label,val){var d=document.createElement("div");d.style.cssText="flex:1;background:#1c1c1c;border-radius:10px;padding:10px;text-align:center";var b=document.createElement("b");b.style.cssText="display:block;font-size:22px;color:#1db954";b.textContent=val;var s=document.createElement("span");s.style.cssText="font-size:12px;color:#aaa";s.textContent=label;d.appendChild(b);d.appendChild(s);return d}
+function who(t){call({action:"buslaneStatus",token:t}).then(function(r){if(r.s!==200||!r.j.loggedIn||!r.j.email)return;$("bad-who-m").textContent=r.j.email;$("bad-who").style.display="flex"}).catch(function(){})}
+$("bad-out").onclick=function(){var b=this;b.disabled=true;call({action:"logout",token:tk()}).then(function(r){if(r.s!==200)throw 0;try{localStorage.removeItem(K)}catch(e){}location.reload()}).catch(function(){b.disabled=false;msg("ההתנתקות נכשלה. נסה שוב.")})};
 function load(){var t=tk();if(!t){$("bad-login").style.display="";return}
 msg("טוען…");call({action:"adminList",token:t}).then(function(r){
 if(r.s===401){try{localStorage.removeItem(K)}catch(e){}$("bad-login").style.display="";msg("צריך להתחבר.");return}
 if(r.s===403){msg("החשבון הזה אינו בעלים.");return}
 if(r.s!==200){msg("שגיאה בטעינה.");return}
-$("bad-login").style.display="none";msg("");
+$("bad-login").style.display="none";msg("");who(t);
 var now=Date.now(),rows=(r.j.students||[]).filter(function(s){return s.buslaneUntil&&!s.owner});
 rows.sort(function(a,b){return new Date(b.buslaneUntil)-new Date(a.buslaneUntil)});
 var act=rows.filter(function(s){return new Date(s.buslaneUntil).getTime()>now}).length;
