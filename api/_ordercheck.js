@@ -31,6 +31,9 @@ export async function handleOrderCheck(res, body) {
       if (!arr(r.d.data).length || p >= (r.d.last_page || 1)) break;
     }
     if (!hit) return res.status(404).json({ error: "ההזמנה לא נמצאה ב-" + pages + " העמודים האחרונים." });
+    /* תמונות החולצה המקורית: אותן כתובות, עם מספר המוצר של הלקוח */
+    const PARENT = "6b1d14beb04d6b665e03879e";
+    const par = await get("products/" + PARENT + ".json"), base = par.ok ? arr(par.d.images) : [];
     const one = await get("orders/" + hit.id + ".json"), o = one.ok ? one.d : hit, lines = [];
     for (const l of arr(o.line_items)) {
       const out = { product_id: l.product_id, variant_id: l.variant_id, status: l.status, fields: Object.keys(l), title: l.metadata && l.metadata.title };
@@ -44,6 +47,18 @@ export async function handleOrderCheck(res, body) {
         out.product = { title: d.title, created: d.created_at, updated: d.updated_at, visible: d.visible, shopify: (ex && ex.id) || null,
           images: arr(d.images).filter((i) => arr(i.variant_ids).includes(l.variant_id)).slice(0, 6).map((i) => ({ src: i.src, position: i.position })),
           design: arr(d.print_areas).filter((a) => arr(a.variant_ids).includes(l.variant_id)).flatMap((a) => arr(a.placeholders)).flatMap((h) => arr(h.images).map((i) => ({ side: h.position, name: i.name, type: i.type, src: i.src, w: i.width, h: i.height, scale: i.scale, x: i.x, y: i.y }))) };
+      }
+      out.parent = par.ok ? base.length : par.why;
+      out.swapped = [];
+      let pick = base.filter((i) => arr(i.variant_ids).includes(l.variant_id)).slice(0, 6);
+      if (!pick.length) pick = base.slice(0, 2);
+      for (const i of pick) {
+        const src = String(i.src || ""), url = src.split(PARENT).join(l.product_id);
+        const it = { position: i.position, src: url, original: src, same: url === src };
+        if (/^https:\/\/[a-z0-9.-]+\.printify\.com\//.test(url)) {
+          try { const r = await fetch(url); const b = Buffer.from(await r.arrayBuffer()); it.status = r.status; it.type = r.headers.get("content-type"); it.bytes = b.length; } catch (e) { it.status = "error"; }
+        }
+        out.swapped.push(it);
       }
       const po = await get("products/" + l.product_id + "/personalization_options.json");
       out.options = po.ok ? po.d : "לא נקרא: " + po.why;
@@ -70,7 +85,7 @@ label{display:block;font-weight:700;margin-bottom:12px}input,button{width:100%;f
 function pics(b,h,a){b.appendChild(el("b",h+": "+a.length));var g=el("div",null,"g");a.forEach(function(i){var f=el("div"),m=el("img");m.src=i.src;m.alt="";f.appendChild(m);f.appendChild(el("small",i.position||i.side||""));g.appendChild(f)});b.appendChild(g)}
 $("f").onsubmit=function(e){e.preventDefault();$("b").disabled=true;$("k").hidden=true;$("r").textContent="";$("m").textContent="קורא מ-Printify...";
 fetch(location.pathname,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"ordercheck",code:$("c").value,order:$("o").value})}).then(function(r){return r.json()}).then(function(d){if(d.error)throw new Error(d.error);last=JSON.stringify(d);$("k").hidden=false;$("m").textContent="הזמנה "+d.order+", מצב: "+d.status;
-d.lines.forEach(function(l,n){var b=el("div",null,"c");b.appendChild(el("p","חולצה "+(n+1)+" · "+(l.title||"")));if(typeof l.product==="string")b.appendChild(el("p","המוצר "+l.product));else{pics(b,"תמונות חולצה",l.product.images);pics(b,"קבצי עיצוב",l.product.design)}$("r").appendChild(b)})})
+d.lines.forEach(function(l,n){var b=el("div",null,"c");b.appendChild(el("p","חולצה "+(n+1)+" · "+(l.title||"")));if(typeof l.product==="string")b.appendChild(el("p","המוצר "+l.product));else{pics(b,"תמונות חולצה",l.product.images);pics(b,"קבצי עיצוב",l.product.design)}if(l.swapped)pics(b,"תמונות של החולצה של הלקוח",l.swapped);$("r").appendChild(b)})})
 .catch(function(x){$("m").textContent=x.message||"אין חיבור. נסה שוב."}).then(function(){$("b").disabled=false})};
 $("k").onclick=function(){navigator.clipboard.writeText(last).then(function(){$("k").textContent="הועתק"},function(){$("m").textContent="ההעתקה לא הצליחה. שלח צילום מסך."})}})();
 </script></body></html>`;
