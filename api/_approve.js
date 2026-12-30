@@ -14,7 +14,7 @@ const ID = /^[0-9a-z]{8,10}-[0-9a-f]{32}$/;
 const IMG = /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/;
 
 let badCodes = [];
-function codeState(code) {
+export function codeState(code) {
   const real = String(process.env.TRACK_ADMIN_CODE || "").trim();
   if (real.length < 8) return "unset";
   const now = Date.now();
