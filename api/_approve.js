@@ -199,17 +199,27 @@ function say(t){$("m").textContent=t}
 function el(t,c,x){var e=document.createElement(t);if(c)e.className=c;if(x!=null)e.textContent=x;return e}
 function api(b){b.code=$("code").value;return fetch(location.pathname,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(b)})
 .then(function(r){return r.json().catch(function(){return{error:"אין תשובה מהשרת. נסה שוב."}})},function(){return{error:"אין חיבור. נסה שוב."}}).then(function(d){if(d.error)throw new Error(d.error);return d})}
-function pic(f){return new Promise(function(ok,no){if(!f)return ok("");var u=URL.createObjectURL(f),i=new Image();
-i.onerror=function(){URL.revokeObjectURL(u);no(new Error("לא הצלחתי לפתוח את התמונה."))};
-i.onload=function(){var s=Math.min(1,1600/Math.max(i.naturalWidth,i.naturalHeight)),d="";
-for(var k=0;k<6;k++){var c=document.createElement("canvas");c.width=Math.max(1,Math.round(i.naturalWidth*s));c.height=Math.max(1,Math.round(i.naturalHeight*s));
-var g=c.getContext("2d");g.fillStyle="#fff";g.fillRect(0,0,c.width,c.height);g.drawImage(i,0,0,c.width,c.height);d=c.toDataURL("image/jpeg",.88);if(d.length<1900000)break;s*=.8}
-URL.revokeObjectURL(u);ok(d)};i.src=u})}
+var got={front:null,back:null};
+function rd(f,how){return new Promise(function(ok,no){var r=new FileReader();r.onload=function(){ok(r.result)};r.onerror=function(){no(r.error||new Error("read"))};r[how](f)})}
+function img(src){return new Promise(function(ok,no){var i=new Image();i.onload=function(){ok({s:i,w:i.naturalWidth,h:i.naturalHeight})};i.onerror=function(){no(new Error("decode"))};i.src=src})}
+function kind(a){var h=Array.prototype.map.call(new Uint8Array(a.slice(0,12)),function(x){return("0"+x.toString(16)).slice(-2)}).join("");
+return h.indexOf("89504e47")===0?"image/png":h.indexOf("ffd8")===0?"image/jpeg":h.indexOf("52494646")===0?"image/webp":h.slice(8,16)==="66747970"?"image/heic":""}
+function load1(side){var f=$(side).files[0];got[side]=null;if(!f)return;got[side]=rd(f,"readAsArrayBuffer").then(function(a){return{a:a,name:f.name}},function(e){return{bad:e&&e.name||"read"}})}
+["front","back"].forEach(function(s){$(s).onchange=function(){load1(s);say("")}});
+function pic(side){if(!$(side).files[0])return Promise.resolve("");if(!got[side])load1(side);return got[side].then(function(g){
+if(g.bad||!g.a.byteLength){got[side]=null;throw new Error("הטלפון לא נתן לקרוא את הקובץ ("+(g.bad||"ריק")+"). אם התמונה שמורה רק בענן, הורד אותה לטלפון ובחר שוב.")}
+var t=kind(g.a),bl=new Blob([g.a],{type:t||"image/png"}),u=URL.createObjectURL(bl);
+return img(u).catch(function(){return createImageBitmap(bl).then(function(m){return{s:m,w:m.width,h:m.height}})}).catch(function(){return createImageBitmap(bl,{resizeWidth:1200,resizeQuality:"high"}).then(function(m){return{s:m,w:m.width,h:m.height}})}).catch(function(){return rd(bl,"readAsDataURL").then(img)})
+.catch(function(){throw new Error("הדפדפן לא מצליח לפתוח את התמונה (סוג: "+(t||"לא מוכר")+", "+(g.a.byteLength/1048576).toFixed(1)+"MB). נסה צילום מסך של התמונה.")})
+.then(function(o){URL.revokeObjectURL(u);var s=Math.min(1,1600/Math.max(o.w,o.h)),d="";
+for(var k=0;k<6;k++){var c=document.createElement("canvas");c.width=Math.max(1,Math.round(o.w*s));c.height=Math.max(1,Math.round(o.h*s));
+var x=c.getContext("2d");x.fillStyle="#fff";x.fillRect(0,0,c.width,c.height);x.drawImage(o.s,0,0,c.width,c.height);d=c.toDataURL("image/jpeg",.88);if(d.length<1900000)break;s*=.8}
+if(d.indexOf("data:image/jpeg")!==0)throw new Error("הדפדפן לא הצליח להקטין את התמונה. נסה צילום מסך של התמונה.");return d})})}
 function text(o){return "היי"+(o.name?" "+o.name:"")+", העיצוב להזמנה "+o.order+" מוכן. בקישור רואים איך החולצה תיראה, ואפשר לאשר או לכתוב מה לתקן. נתחיל בייצור רק אחרי האישור שלך:\\n"+o.url}
 function acts(o){var r=el("div","r"),w=el("a","b g","שלח בוואטסאפ");w.href="https://wa.me/?text="+encodeURIComponent(text(o));w.target="_blank";w.rel="noopener";r.appendChild(w);
 var c=el("button","","העתק קישור");c.type="button";c.onclick=function(){(navigator.clipboard?navigator.clipboard.writeText(o.url):Promise.reject()).then(function(){c.textContent="הועתק"},function(){prompt("העתק מכאן",o.url)})};r.appendChild(c);return r}
 var S={pending:"⏳ ממתין ללקוח",approved:"✅ הלקוח אישר",fix:"✏️ צריך תיקון"};
-function reset(){upd=null;$("f").reset();$("t").textContent="קישור חדש ללקוח";$("go").textContent="צור קישור";$("x").hidden=true}
+function reset(){upd=null;$("f").reset();got.front=got.back=null;$("t").textContent="קישור חדש ללקוח";$("go").textContent="צור קישור";$("x").hidden=true}
 function load(){return api({action:"approve-list"}).then(function(d){var b=$("items");b.textContent="";if(!d.items.length)b.appendChild(el("p","","עוד אין קישורים."));
 d.items.forEach(function(o){var c=el("div","c "+o.status),l=o.log[o.log.length-1];c.appendChild(el("p","","הזמנה "+o.order+(o.name?" · "+o.name:"")));
 var p=el("p");p.appendChild(el("b","",S[o.status]));p.appendChild(document.createTextNode(" · "+new Date(l.at).toLocaleString("he-IL",{dateStyle:"short",timeStyle:"short"})+(o.version>1?" · גרסה "+o.version:"")));c.appendChild(p);
@@ -219,6 +229,6 @@ var q=el("button","","מחק"),sure=false;q.type="button";q.onclick=function(){i
 $("login").onsubmit=function(e){e.preventDefault();say("נכנס...");load().then(function(){$("login").hidden=true;$("app").hidden=$("lst").hidden=false;say("")}).catch(function(z){say(z.message)})};
 $("ref").onclick=function(){say("מרענן...");load().then(function(){say("")}).catch(function(z){say(z.message)})};$("x").onclick=reset;
 $("f").onsubmit=function(e){e.preventDefault();var a=$("front").files[0],b=$("back").files[0];if(!a&&!b)return say("בחר לפחות תמונה אחת.");$("go").disabled=true;say("שומר...");
-Promise.all([pic(a),pic(b)]).then(function(p){return api({action:"approve-create",id:upd||undefined,order:$("order").value,name:$("name").value,front:p[0],back:p[1]})})
+pic("front").then(function(x){return pic("back").then(function(y){return[x,y]})}).then(function(p){return api({action:"approve-create",id:upd||undefined,order:$("order").value,name:$("name").value,front:p[0],back:p[1]})})
 .then(function(o){reset();var d=$("done");d.textContent="";d.hidden=false;d.appendChild(el("p","",o.version>1?"הקישור עודכן. אותו קישור, עיצוב חדש:":"הקישור מוכן:"));var u=el("p","",o.url);u.dir="ltr";d.appendChild(u);d.appendChild(acts(o));say("");return load()}).catch(function(z){say(z.message)}).then(function(){$("go").disabled=false})}})();
 </script></body></html>`;
