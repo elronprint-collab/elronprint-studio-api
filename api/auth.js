@@ -219,6 +219,79 @@ async function sendViaGmail(to, fromName, subject, html) {
   });
 }
 
+/* ---------- התראות לבעלים (ntfy) ---------- */
+
+const QUOTA_ALERTS  = [80, 95, 100];        // באיזה מספר מיילים יומי להתריע (המכסה החינמית: 100)
+const BACKUP_QUIET  = 30 * 60 * 1000;       // לא לחזור על "עברנו לגיבוי" יותר מפעם בחצי שעה
+let lastBackupAlert = 0;
+
+// הערוץ ב-ntfy ציבורי למי שיודע את שמו, לכן לא שולחים כתובת מלאה של לקוח
+function maskEmail(email) {
+  const at = String(email).lastIndexOf("@");
+  return String(email).slice(0, Math.min(2, at)) + "***" + String(email).slice(at);
+}
+
+async function sendViaResend(to, from, subject, html) {
+  const r = await fetch("https://api.resend.com/emails", {
+    method: "POST",
+    headers: { Authorization: "Bearer " + RESEND_KEY, "Content-Type": "application/json" },
+    body: JSON.stringify({ from: from, to: [to], subject: subject, html: html }),
+    signal: AbortSignal.timeout(8000)
+  });
+  if (!r.ok) throw new Error("Resend -> " + r.status + " " + (await r.text()).slice(0, 200));
+  return parseInt(r.headers.get("x-resend-daily-quota"), 10) || 0;
+}
+
+// לעולם לא זורקת שגיאה: התראה שנכשלה לא תפיל כניסה של לקוח
+async function alertOwner(title, message, priority) {
+  const topic = String(process.env.NTFY_TOPIC || "").trim();
+  try {
+    if (!topic) throw new Error("NTFY_TOPIC missing");
+    const r = await fetch("https://ntfy.sh/", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ topic: topic, title: title, message: message, priority: priority }),
+      signal: AbortSignal.timeout(4000)
+    });
+    if (!r.ok) throw new Error("ntfy -> " + r.status);
+    return true;
+  } catch (e) {
+    console.error("alert via ntfy failed:", e && e.message);
+  }
+  // ntfy לא זמין: מנסים להתריע במייל
+  const html = '<div dir="rtl" style="font-family:Arial,sans-serif;font-size:16px">' + message + "</div>";
+  try { await sendViaGmail(GMAIL_USER, 'התראת נת"צ - שרת', title, html); return false; } catch (e) {}
+  try { await sendViaResend(GMAIL_USER, FROM, title, html); } catch (e) { console.error("alert failed everywhere"); }
+  return false;
+}
+
+async function alertQuota(used) {
+  if (QUOTA_ALERTS.indexOf(used) === -1) return;
+  await alertOwner(
+    used >= 100 ? "🟡 המכסה היומית של Resend נגמרה" : "🟡 המכסה של Resend כמעט נגמרה",
+    "נשלחו היום " + used + " מתוך 100 מיילים. אם Resend יפסיק לשלוח, הקודים יצאו דרך Gmail.", 3);
+}
+
+// בדיקה יומית: מייל אמיתי לבעלים בכל אחד משני המסלולים, ואז התראה אחת עם התוצאה
+async function doMailCheck() {
+  const html = '<div dir="rtl" style="font-family:Arial,sans-serif;font-size:16px">בדיקה אוטומטית. אין צורך לעשות כלום.</div>';
+  let used = 0;
+  const results = await Promise.allSettled([
+    sendViaResend(GMAIL_USER, FROM, "בדיקת מייל יומית: Resend עובד", html).then(function (n) { used = n; }),
+    sendViaGmail(GMAIL_USER, 'התראת נת"צ', "בדיקת מייל יומית: Gmail עובד", html)
+  ]);
+  const ok = results.map(function (x) { return x.status === "fulfilled"; });
+  results.forEach(function (x, i) {
+    if (!ok[i]) console.error("mailcheck " + (i ? "gmail" : "resend") + " failed:", x.reason && x.reason.message);
+  });
+  const lines = "Resend: " + (ok[0] ? "תקין" : "לא עובד") + "\nGmail (גיבוי): " + (ok[1] ? "תקין" : "לא עובד");
+  const all = ok[0] && ok[1], none = !ok[0] && !ok[1];
+  const alerted = await alertOwner(
+    all ? "🟢 המיילים תקינים" : none ? "🔴 שני מסלולי המייל לא עובדים" : "🟠 מסלול מייל אחד לא עובד",
+    lines + (none ? "\nלקוחות לא יכולים לקבל קוד כניסה." : ""), all ? 2 : none ? 5 : 4);
+  return { resend: ok[0], gmail: ok[1], alertSent: alerted, usedToday: used };
+}
+
 async function sendCodeEmail(email, code, brand) {
   // brand === "netz": מייל בשם "התראת נת\"צ" (אפליקציית הנת"צ). כל השאר: אלרון פרינט כמו היום.
   const netz = brand === "netz";
@@ -240,28 +313,28 @@ async function sendCodeEmail(email, code, brand) {
 
   const subject = (netz ? 'קוד הכניסה שלך להתראת נת"צ: ' : "קוד הכניסה שלך לאלרון פרינט: ") + code;
 
-  const r = await fetch("https://api.resend.com/emails", {
-    method: "POST",
-    headers: {
-      Authorization: "Bearer " + RESEND_KEY,
-      "Content-Type": "application/json"
-    },
-    body: JSON.stringify({
-      from: netz ? 'התראת נת"צ <academy@elronprint.co.il>' : FROM,
-      to: [email],
-      subject: subject,
-      html: html
-    })
-  });
-
-  if (r.ok) return;
-  const errText = await r.text();
-  if (r.status === 429 && GMAIL_PASS) {
-    console.warn("Resend 429, sending via Gmail");
-    await sendViaGmail(email, NAME, subject, html);
+  let used = 0;
+  try {
+    used = await sendViaResend(email, netz ? 'התראת נת"צ <academy@elronprint.co.il>' : FROM, subject, html);
+  } catch (first) {
+    console.warn("Resend failed, trying Gmail:", first && first.message);
+    try {
+      if (!GMAIL_PASS) throw new Error("GMAIL_APP_PASSWORD missing");
+      await sendViaGmail(email, NAME, subject, html);
+    } catch (second) {
+      console.error("Gmail failed too:", second && second.message);
+      await alertOwner("🔴 לקוח לא קיבל קוד כניסה",
+        "גם Resend וגם Gmail נכשלו. הלקוח: " + maskEmail(email), 5);
+      throw second;
+    }
+    if (Date.now() - lastBackupAlert > BACKUP_QUIET) {
+      lastBackupAlert = Date.now();
+      await alertOwner("🟠 Resend לא שלח, עברנו ל-Gmail",
+        "הלקוח קיבל את הקוד דרך Gmail. אין צורך לעשות כלום כרגע.", 4);
+    }
     return;
   }
-  throw new Error("Resend -> " + r.status + " " + errText);
+  await alertQuota(used);
 }
 
 /* ---------- סשן ---------- */
@@ -1050,6 +1123,14 @@ export default async function handler(req, res) {
   }
 
   try {
+    // הבדיקה היומית: רק המתזמן של Vercel, עם CRON_SECRET
+    if (req.method === "GET" && /[?&]job=mailcheck(&|$)/.test(String(req.url || ""))) {
+      const secret = String(process.env.CRON_SECRET || "");
+      if (!secret || String(req.headers.authorization || "") !== "Bearer " + secret) {
+        return res.status(401).json({ error: "אין הרשאה" });
+      }
+      return res.status(200).json(await doMailCheck());
+    }
     if (req.method !== "POST") {
       return res.status(405).json({ error: "Method not allowed" });
     }
