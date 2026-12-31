@@ -26,6 +26,7 @@
 // fetch רגיל מול Supabase REST, בלי חבילות npm חדשות.
 
 import crypto from "crypto";
+import tls from "tls";
 import { BUSLANE_JSON } from "./_buslane-data.js";
 import { playCheck, playAcknowledge } from "./_play.js";
 
@@ -33,6 +34,9 @@ const SUPABASE_URL = process.env.SUPABASE_URL;
 const SUPABASE_KEY = process.env.SUPABASE_SERVICE_KEY;
 const APP_SECRET   = process.env.SHOPIFY_APP_SECRET;
 const RESEND_KEY   = process.env.RESEND_API_KEY;
+// גיבוי: כשהמכסה של Resend נגמרת, קוד הכניסה נשלח דרך Gmail
+const GMAIL_USER   = process.env.GMAIL_USER || "elronprint@gmail.com";
+const GMAIL_PASS   = String(process.env.GMAIL_APP_PASSWORD || "").replace(/\s+/g, "");
 
 const FROM             = "אלרון פרינט <academy@elronprint.co.il>";
 const CODE_TTL_MIN     = 10;   // תוקף הקוד בדקות
@@ -143,6 +147,78 @@ const enc = encodeURIComponent;
 
 /* ---------- שליחת המייל ---------- */
 
+// כותרת בעברית לפי RFC 2047, מחולקת לקטעים קצרים בלי לחתוך אות באמצע
+function mimeWord(text) {
+  const parts = [];
+  let cur = "";
+  for (const ch of String(text)) {
+    if (Buffer.byteLength(cur + ch, "utf8") > 42) { parts.push(cur); cur = ""; }
+    cur += ch;
+  }
+  if (cur) parts.push(cur);
+  return parts.map(function (p) {
+    return "=?UTF-8?B?" + Buffer.from(p, "utf8").toString("base64") + "?=";
+  }).join("\r\n ");
+}
+
+// שליחה דרך smtp.gmail.com:465 (TLS), בלי חבילות npm
+async function sendViaGmail(to, fromName, subject, html) {
+  if (/[\s<>]/.test(to)) throw new Error("Gmail: bad recipient");
+  const message = [
+    "From: " + mimeWord(fromName) + " <" + GMAIL_USER + ">",
+    "To: <" + to + ">",
+    "Subject: " + mimeWord(subject),
+    "Date: " + new Date().toUTCString().replace("GMT", "+0000"),
+    "Message-ID: <" + crypto.randomUUID() + "@elronprint.co.il>",
+    "MIME-Version: 1.0",
+    "Content-Type: text/html; charset=UTF-8",
+    "Content-Transfer-Encoding: base64",
+    "",
+    Buffer.from(html, "utf8").toString("base64").replace(/.{76}/g, "$&\r\n")
+  ].join("\r\n");
+
+  // [מה שולחים, איזה קוד תשובה מצפים לקבל]
+  const steps = [
+    [null, "220"],
+    ["EHLO elronprint.co.il", "250"],
+    ["AUTH PLAIN " + Buffer.from("\0" + GMAIL_USER + "\0" + GMAIL_PASS).toString("base64"), "235"],
+    ["MAIL FROM:<" + GMAIL_USER + ">", "250"],
+    ["RCPT TO:<" + to + ">", "250"],
+    ["DATA", "354"],
+    [message + "\r\n.", "250"]
+  ];
+
+  await new Promise(function (resolve, reject) {
+    let i = 0, buf = "", done = false;
+    const sock = tls.connect({ host: "smtp.gmail.com", port: 465, servername: "smtp.gmail.com" });
+    const timer = setTimeout(function () { finish(new Error("Gmail: timeout")); }, 8000);
+    function finish(err) {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      if (err) { sock.destroy(); reject(err); }
+      else { sock.end("QUIT\r\n"); resolve(); }
+    }
+    sock.setEncoding("utf8");
+    sock.on("error", finish);
+    sock.on("close", function () { finish(new Error("Gmail: connection closed")); });
+    sock.on("data", function (chunk) {
+      if (done) return;
+      buf += chunk;
+      // תשובה מלאה מסתיימת בשורה "250 ..." (ולא "250-...")
+      if (!/^\d{3} [^\n]*\r?\n$/m.test(buf.slice(buf.lastIndexOf("\n", buf.length - 2) + 1))) return;
+      const reply = buf;
+      buf = "";
+      if (reply.slice(0, 3) !== steps[i][1]) {
+        return finish(new Error("Gmail step " + i + " -> " + reply.trim().slice(0, 200)));
+      }
+      i++;
+      if (i === steps.length) return finish();
+      sock.write(steps[i][0] + "\r\n");
+    });
+  });
+}
+
 async function sendCodeEmail(email, code, brand) {
   // brand === "netz": מייל בשם "התראת נת\"צ" (אפליקציית הנת"צ). כל השאר: אלרון פרינט כמו היום.
   const netz = brand === "netz";
@@ -162,6 +238,8 @@ async function sendCodeEmail(email, code, brand) {
       '<p style="text-align:center;color:#aaa;font-size:12px;margin-top:20px">elronprint.co.il</p>' +
     '</div>';
 
+  const subject = (netz ? 'קוד הכניסה שלך להתראת נת"צ: ' : "קוד הכניסה שלך לאלרון פרינט: ") + code;
+
   const r = await fetch("https://api.resend.com/emails", {
     method: "POST",
     headers: {
@@ -171,12 +249,19 @@ async function sendCodeEmail(email, code, brand) {
     body: JSON.stringify({
       from: netz ? 'התראת נת"צ <academy@elronprint.co.il>' : FROM,
       to: [email],
-      subject: (netz ? 'קוד הכניסה שלך להתראת נת"צ: ' : "קוד הכניסה שלך לאלרון פרינט: ") + code,
+      subject: subject,
       html: html
     })
   });
 
-  if (!r.ok) throw new Error("Resend -> " + r.status + " " + (await r.text()));
+  if (r.ok) return;
+  const errText = await r.text();
+  if (r.status === 429 && GMAIL_PASS) {
+    console.warn("Resend 429, sending via Gmail");
+    await sendViaGmail(email, NAME, subject, html);
+    return;
+  }
+  throw new Error("Resend -> " + r.status + " " + errText);
 }
 
 /* ---------- סשן ---------- */
