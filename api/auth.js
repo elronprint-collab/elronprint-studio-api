@@ -411,7 +411,7 @@ async function doVerify(email, code) {
 
   const rows = await sbGet(
     "login_codes?email=eq." + enc(email) +
-    "&used_at=is.null&order=created_at.desc&limit=1" +
+    "&used_at=is.null&order=created_at.desc&limit=" + MAX_SENDS_PER_HR +
     "&select=id,code_hash,expires_at,attempts"
   );
   const rec = rows[0];
@@ -423,12 +423,18 @@ async function doVerify(email, code) {
   if (rec.attempts >= MAX_ATTEMPTS) {
     return { status: 429, body: { error: "יותר מדי ניסיונות. בקש קוד חדש." } };
   }
-  if (rec.code_hash !== hash(code)) {
+  // כל קוד שעדיין בתוקף מתקבל, לא רק האחרון: מי שביקש פעמיים יכול להקליד גם את הקוד מהמייל הראשון
+  const active = rows.filter(function (r) {
+    return new Date(r.expires_at).getTime() >= Date.now() && r.attempts < MAX_ATTEMPTS;
+  });
+  const wanted = hash(code);
+  if (!active.some(function (r) { return r.code_hash === wanted; })) {
     await sbPatch("login_codes?id=eq." + enc(rec.id), { attempts: rec.attempts + 1 });
     return { status: 400, body: { error: "קוד שגוי. נסה שוב." } };
   }
 
-  await sbPatch("login_codes?id=eq." + enc(rec.id), { used_at: new Date().toISOString() });
+  // אחרי כניסה מוצלחת כל הקודים הפתוחים של המייל נסגרים
+  await sbPatch("login_codes?email=eq." + enc(email) + "&used_at=is.null", { used_at: new Date().toISOString() });
 
   // מוצאים או יוצרים את התלמיד לפי המייל
   let found = await sbGet("students?email=eq." + enc(email) + "&select=id&limit=1");
