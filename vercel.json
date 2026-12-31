@@ -6,6 +6,7 @@
     }
   },
   "crons": [
-    { "path": "/api/order-paid", "schedule": "0 7 * * *" }
+    { "path": "/api/order-paid", "schedule": "0 7 * * *" },
+    { "path": "/api/auth?job=mailcheck", "schedule": "0 4 * * *" }
   ]
 }
